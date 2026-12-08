@@ -77,6 +77,25 @@ describe('API', () => {
     await post('/api/services', { weekday: 0, lineId: ids.l1, busId: ids.b1, startTime: '10:00', endTime: '12:00', shiftName: 'Manhã', active: true }).expect(201);
   });
 
+  it('notificações: fim de semana sem escala, rascunho com vagas e faltas próximas', async () => {
+    const ids = await seedBasic();
+    const today = '2026-10-15'; // quinta-feira
+    let n = (await agent.get(`/api/notifications?today=${today}`).expect(200)).body as { id: string; level: string; title: string }[];
+    expect(n.find((x) => x.id === 'fds-sem-2026-10-17')?.level).toBe('err');
+    expect(n.some((x) => x.id === 'sem-sem-2026-10-19')).toBe(true);
+    await post('/api/services', { weekday: 6, lineId: ids.l1, busId: ids.b1, startTime: '05:00', endTime: '11:00', shiftName: 'Manhã', active: true }).expect(201);
+    const g = (await post('/api/schedules/generate', { saturday: '2026-10-17', seed: 1 }).expect(200)).body;
+    g.entries[0].conductorId = null; g.entries[0].conductorName = '';
+    await post('/api/schedules', { saturday: '2026-10-17', entries: g.entries }).expect(201);
+    await post('/api/occurrences', { personId: ids.m1, kind: 'ausencia', dateFrom: '2026-10-16', note: 'atestado' }).expect(201);
+    n = (await agent.get(`/api/notifications?today=${today}`).expect(200)).body;
+    expect(n.some((x) => x.id === 'fds-sem-2026-10-17')).toBe(false);
+    expect(n.some((x) => x.id === 'fds-rasc-2026-10-17')).toBe(true);
+    expect(n.find((x) => x.id.startsWith('fds-vagas-2026-10-17'))?.title).toMatch(/^1 vaga/);
+    expect(n.find((x) => x.title === 'Ausência: MOTORISTA UM' || x.title === 'Ausência: Motorista Um')).toBeTruthy();
+    expect(n[0].level).toBe('err');
+  });
+
   it('gera proposta, salva rascunho, confirma e bloqueia o sábado seguinte', async () => {
     const ids = await seedBasic();
     await post('/api/services', { weekday: 6, lineId: ids.l1, busId: ids.b1, startTime: '05:00', endTime: '11:00', shiftName: 'Manhã', active: true }).expect(201);

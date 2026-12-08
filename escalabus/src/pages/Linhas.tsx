@@ -3,6 +3,7 @@ import { get, send } from '../api';
 import { GtfsImport, TimesEditor, type TimesByDay } from '../components/LineTimes';
 import { useApp } from '../state';
 import { Icon } from '../components/Icons';
+import { useNovo } from '../components/useNovo';
 import { IconAction, PageHeader } from '../components/PageHeader';
 import { ActiveBadge, Empty, Field, Modal } from '../components/ui';
 import type { Bus, Line } from '../../shared/types';
@@ -11,6 +12,7 @@ export function LinhasPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState<Partial<Line> | null>(null);
+  useNovo(() => setEdit({ code: '', description: '', active: true }));
   const [times, setTimes] = useState<Record<number, TimesByDay & { source: string }>>({});
   const [gtfs, setGtfs] = useState(false);
   const [editTimes, setEditTimes] = useState<Line | null>(null);
@@ -79,6 +81,7 @@ export function OnibusPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState<Partial<Bus> | null>(null);
+  useNovo(() => setEdit({ fleetNumber: '', plate: '', active: true }));
   const list = useMemo(() => (catalog?.buses ?? []).filter((b) => {
     const t = q.trim().toLowerCase();
     return !t || b.fleetNumber.toLowerCase().includes(t) || b.plate.toLowerCase().includes(t);

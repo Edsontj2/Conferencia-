@@ -4,6 +4,7 @@ import { useApp } from '../state';
 import { InstallButton } from './InstallButton';
 import { Icon } from './Icons';
 import { Logo } from './Logo';
+import { NotificationBell } from './Notifications';
 import { fmtDateTime } from './ui';
 
 interface NavItem { to: string; label: string; icon: () => ReactNode; end?: boolean }
@@ -28,6 +29,16 @@ const TABS: NavItem[] = [
   { to: '/pessoas', label: 'Pessoas', icon: Icon.people },
 ];
 
+const ADD = [
+  { to: '/pessoas?novo=motorista', label: 'Motorista', hint: 'Nova pessoa', icon: Icon.people, tone: 'blue' },
+  { to: '/pessoas?novo=cobrador', label: 'Cobrador(a)', hint: 'Nova pessoa', icon: Icon.people, tone: 'amber' },
+  { to: '/ocorrencias?novo=ausencia', label: 'Falta / ausência', hint: 'Não trabalha no dia', icon: Icon.alert, tone: 'pink' },
+  { to: '/ocorrencias?novo=sobra', label: 'Sobra', hint: 'Dobra um dia, folga outro', icon: Icon.swap, tone: 'violet' },
+  { to: '/linhas?novo=1', label: 'Linha', hint: 'Nova linha', icon: Icon.route, tone: 'green' },
+  { to: '/onibus?novo=1', label: 'Ônibus', hint: 'Novo carro', icon: Icon.bus, tone: 'cyan' },
+  { to: '/servicos?novo=1', label: 'Serviço', hint: 'Novo horário', icon: Icon.clock, tone: 'blue' },
+];
+
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; };
 const todayText = () => new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -35,12 +46,12 @@ export function Layout() {
   const { me, online, logout, catalogSavedAt } = useApp();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
+  const [add, setAdd] = useState(false);
   const loc = useLocation();
   const nav = useNavigate();
-  useEffect(() => { setOpen(false); }, [loc.pathname]);
+  useEffect(() => { setOpen(false); setAdd(false); }, [loc.pathname, loc.search]);
   const initials = (me?.username ?? '?').slice(0, 2).toUpperCase();
   const name = me?.username ? me.username.charAt(0).toUpperCase() + me.username.slice(1) : '';
-  const alerts = (me?.mustChange ? 1 : 0) + (online ? 0 : 1);
   const go = (e: FormEvent) => {
     e.preventDefault();
     const t = q.trim().toLowerCase();
@@ -90,7 +101,8 @@ export function Layout() {
             <datalist id="tb-pages">{NAV.map((n) => <option key={n.to} value={n.label} />)}</datalist>
           </form>
           <div className="tb-actions">
-            <NavLink to="/ocorrencias" className="tb-round" title="Faltas e sobras" aria-label="Faltas e sobras"><Icon.bell />{alerts > 0 && <i className="tb-dot" />}</NavLink>
+            <button className="tb-round tb-add" onClick={() => setAdd(true)} title="Cadastrar" aria-label="Cadastrar"><Icon.plus /></button>
+            <NotificationBell className="tb-round" />
             <NavLink to="/configuracoes" className="tb-round" title="Configurações" aria-label="Configurações"><Icon.settings /></NavLink>
             <div className="avatar">{initials}</div>
           </div>
@@ -101,7 +113,7 @@ export function Layout() {
             <span>{greeting()}</span>
             <strong>Olá, {name} 👋</strong>
           </div>
-          <NavLink to="/ocorrencias" className="mb-round" aria-label="Faltas e sobras"><Icon.bell />{alerts > 0 && <i className="tb-dot" />}</NavLink>
+          <NotificationBell className="mb-round" />
           <button className="mb-round" onClick={() => setOpen(true)} aria-label="Abrir menu"><Icon.menu /></button>
         </header>
         {me?.mustChange && (
@@ -126,12 +138,29 @@ export function Layout() {
         {TABS.slice(0, 2).map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `tab ${isActive ? 'active' : ''}`}><n.icon /><span>{n.label}</span></NavLink>
         ))}
-        <NavLink to="/escala" className={({ isActive }) => `tab-fab ${isActive ? 'active' : ''}`} aria-label="Fim de semana"><Icon.plus /></NavLink>
+        <button className={`tab-fab ${add ? 'active' : ''}`} onClick={() => setAdd(true)} aria-label="Cadastrar"><Icon.plus /></button>
         {TABS.slice(2).map((n) => (
           <NavLink key={n.to} to={n.to} className={({ isActive }) => `tab ${isActive ? 'active' : ''}`}><n.icon /><span>{n.label}</span></NavLink>
         ))}
         <button className={`tab ${open ? 'active' : ''}`} onClick={() => setOpen(true)}><Icon.grid /><span>Mais</span></button>
       </nav>
+      {add && (
+        <div className="sheet-backdrop no-print" onClick={() => setAdd(false)}>
+          <div className="add-sheet" role="dialog" aria-label="Cadastrar" onClick={(e) => e.stopPropagation()}>
+            <div className="add-grab" />
+            <h3>Cadastrar</h3>
+            <div className="add-grid">
+              {ADD.map((a) => (
+                <button key={a.to} className={`add-item tone-${a.tone}`} disabled={!online} onClick={() => { setAdd(false); nav(a.to); }}>
+                  <span className="stat-icon"><a.icon /></span>
+                  <span><b>{a.label}</b><small>{a.hint}</small></span>
+                </button>
+              ))}
+            </div>
+            <button className="btn btn-block" onClick={() => setAdd(false)}>Fechar</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

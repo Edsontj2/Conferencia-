@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { send } from '../api';
+import { useNovo } from '../components/useNovo';
 import { useApp } from '../state';
 import { Icon } from '../components/Icons';
 import { IconAction, PageHeader } from '../components/PageHeader';
@@ -17,6 +18,7 @@ export function ServicosPage() {
   const [lineF, setLineF] = useState('');
   const [status, setStatus] = useState('ativos');
   const [edit, setEdit] = useState<Form | null>(null);
+  useNovo(() => setEdit({ weekday: 8, code: '', lineId: '', busId: null, startTime: '05:00', endTime: '11:00', shiftName: '', active: true }));
 
   const lines = useMemo(() => new Map((catalog?.lines ?? []).map((l) => [l.id, l])), [catalog]);
   const buses = useMemo(() => new Map((catalog?.buses ?? []).map((b) => [b.id, b])), [catalog]);

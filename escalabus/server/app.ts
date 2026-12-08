@@ -19,6 +19,7 @@ import { registerExtraAdminRoutes } from './extras.js';
 import { registerWeekRoutes } from './week.js';
 import { registerAssistantRoutes, registerCronRoutes } from './assistant.js';
 import { registerOccurrenceRoutes } from './occurrences.js';
+import { registerNotificationRoutes } from './notifications.js';
 import { isSaturday, isValidDate, isValidHM } from '../shared/time.js';
 import { serviceBusConflicts } from '../shared/rules.js';
 import { phoneProblem, normalizePhone } from '../shared/whatsapp.js';
@@ -228,6 +229,7 @@ export function createApp(opts: AppOptions) {
   registerWeekRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
   registerAssistantRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
   registerOccurrenceRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
+  registerNotificationRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.isAdmin);
 
   /* ---------- usuários e acessos (somente administradores) ---------- */
   const adminOnly = (req: Request) => { if (!A(req).auth.isAdmin) throw new HttpError(403, 'Somente administradores podem gerenciar usuários.'); };
