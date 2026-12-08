@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react';
 import { ApiError, send } from '../api';
 import { Modal } from './ui';
 import { readGtfsIndex, readGtfsTimes, type DayType, type GtfsIndex } from '../lib/gtfs';
+import { Field } from './ui';
+import { parseMoovitText, spreadTimes, type MoovitDay } from '../../shared/moovit';
+import type { Line } from '../../shared/types';
 
 export type TimesByDay = Record<DayType, { time: string; direction: string }[]>;
 const DAY_LABEL: Record<DayType, string> = { util: 'Dias úteis', sabado: 'Sábado', domingo: 'Domingo' };
@@ -104,6 +107,124 @@ export function TimesEditor({ lineId, code, initial, onClose, onSaved }: { lineI
           </label>
         ))}
       </div>
+      {err && <div className="alert alert-err">{err}</div>}
+    </Modal>
+  );
+}
+
+/**
+ * Importa linha e horários a partir do texto copiado da página da linha no Moovit.
+ * (O Moovit bloqueia acesso automático; a pessoa abre a página, copia tudo e cola aqui.)
+ */
+export function MoovitImport({ lines, times, initialCode, onClose, onDone }: {
+  lines: Line[]; times: Record<number, TimesByDay>; initialCode?: string; onClose: () => void; onDone: () => void;
+}) {
+  const [code, setCode] = useState(initialCode ?? '');
+  const [desc, setDesc] = useState('');
+  const [text, setText] = useState('');
+  const [fallback, setFallback] = useState<MoovitDay | ''>('');
+  const [every, setEvery] = useState<Record<MoovitDay, number>>({ util: 20, sabado: 30, domingo: 40 });
+  const [useRange, setUseRange] = useState<Record<MoovitDay, boolean>>({ util: false, sabado: false, domingo: false });
+  const [mode, setMode] = useState<'substituir' | 'mesclar'>('substituir');
+  const [direction, setDirection] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const p = useMemo(() => parseMoovitText(text, fallback || null), [text, fallback]);
+  const lineCode = (code.trim() || p.code || '').toUpperCase();
+  const existing = lines.find((l) => l.code.trim().toUpperCase() === lineCode);
+  const final = useMemo(() => {
+    const out = {} as Record<MoovitDay, string[]>;
+    for (const d of ['util', 'sabado', 'domingo'] as const) {
+      const r = p.ranges[d];
+      out[d] = p.times[d].length ? p.times[d] : r && useRange[d] ? spreadTimes(r.first, r.last, every[d]) : [];
+    }
+    return out;
+  }, [p, useRange, every]);
+  const total = final.util.length + final.sabado.length + final.domingo.length;
+  const search = `https://www.google.com/search?q=${encodeURIComponent(`moovit linha ${lineCode || ''} ônibus Brasília DF`)}`;
+
+  const save = async () => {
+    if (!lineCode) { setErr('Informe o código da linha.'); return; }
+    if (!total) { setErr('Nenhum horário reconhecido. Cole o texto da página da linha ou use as faixas de horário.'); return; }
+    setBusy(true); setErr(null);
+    try {
+      let id = existing?.id;
+      const description = desc.trim() || p.description || existing?.description || null;
+      if (id) await send('PUT', `/api/lines/${id}`, { code: existing!.code, description, active: existing!.active });
+      else id = (await send<{ id: number }>('POST', '/api/lines', { code: lineCode, description, active: true })).id;
+      const prev = times[id];
+      const body: Record<string, unknown> = { source: 'moovit' };
+      for (const d of ['util', 'sabado', 'domingo'] as const) {
+        const novos = final[d].map((t) => ({ time: t, direction: direction.trim() }));
+        const antigos = prev?.[d] ?? [];
+        // substituir: só troca os dias que vieram do Moovit; mesclar: junta sem repetir
+        body[d] = !novos.length ? antigos : mode === 'substituir' ? novos
+          : [...antigos, ...novos.filter((n) => !antigos.some((a) => a.time === n.time && a.direction === n.direction))].sort((a, b) => a.time.localeCompare(b.time));
+      }
+      await send('PUT', `/api/lines/${id}/times`, body);
+      onDone();
+    } catch (e) { setErr(e instanceof ApiError ? e.message : (e as Error).message); } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal title="Importar linha do Moovit" wide onClose={onClose} footer={<>
+      <button className="btn" onClick={onClose}>Fechar</button>
+      <button className="btn btn-primary" disabled={busy || !total || !lineCode} onClick={() => void save()}>{existing ? 'Atualizar' : 'Cadastrar'} linha {lineCode} ({total} horários)</button>
+    </>}>
+      <ol className="gtfs-steps">
+        <li>Abra a página da linha no Moovit (site ou app). <a href={search} target="_blank" rel="noopener">Procurar a linha {lineCode} no Moovit ↗</a></li>
+        <li>Na página da linha, selecione tudo (<b>Ctrl+A</b> ou "Selecionar tudo"), copie e cole abaixo.</li>
+        <li>Confira os horários reconhecidos e toque em <b>Cadastrar</b>. Depois dá para ajustar em "Horários".</li>
+      </ol>
+      <div className="form-grid two">
+        <Field label="Código da linha" hint={p.code && !code ? `Encontrado no texto: ${p.code}` : existing ? 'Linha já cadastrada: será atualizada.' : undefined}>
+          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={p.code ?? 'Ex.: 0.783'} maxLength={30} />
+        </Field>
+        <Field label="Descrição / itinerário" hint={p.description && !desc ? `Do texto: ${p.description}` : undefined}>
+          <input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder={p.description ?? existing?.description ?? 'Ex.: Sobradinho II / Rodoviária'} maxLength={200} />
+        </Field>
+      </div>
+      <Field label="Texto copiado do Moovit">
+        <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder="Cole aqui o conteúdo da página da linha no Moovit…" />
+      </Field>
+      <div className="form-grid two">
+        <Field label="Horários sem dia indicado são de" hint="Use se você colou só a lista de horários de um dia.">
+          <select value={fallback} onChange={(e) => setFallback(e.target.value as MoovitDay | '')}>
+            <option value="">— ignorar —</option><option value="util">Dias úteis</option><option value="sabado">Sábado</option><option value="domingo">Domingo</option>
+          </select>
+        </Field>
+        <Field label="Sentido (opcional)" hint="Ex.: ida, volta. Vai junto de cada horário.">
+          <input value={direction} onChange={(e) => setDirection(e.target.value)} maxLength={40} />
+        </Field>
+      </div>
+      {text.trim() && (
+        <div className="mv-preview">
+          {(['util', 'sabado', 'domingo'] as const).map((d) => {
+            const r = p.ranges[d];
+            return (
+              <div key={d} className="mv-day">
+                <b>{DAY_LABEL[d]}</b>
+                {p.times[d].length ? <span>{p.times[d].length} partidas: {p.times[d].slice(0, 6).join(', ')}{p.times[d].length > 6 ? '…' : ''}</span>
+                  : r ? (
+                    <span>
+                      Funciona {r.first}–{r.last}.{' '}
+                      <label className="check mv-inline"><input type="checkbox" checked={useRange[d]} onChange={(e) => setUseRange({ ...useRange, [d]: e.target.checked })} /> gerar partidas a cada</label>
+                      {' '}<input type="number" min={5} max={180} value={every[d]} onChange={(e) => setEvery({ ...every, [d]: Number(e.target.value) || 30 })} className="mv-every" /> min
+                      {useRange[d] && <> → {final[d].length} partidas</>}
+                    </span>
+                  ) : <span className="muted">nada encontrado</span>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {existing && times[existing.id] && (
+        <div className="seg" style={{ marginTop: '.6rem' }}>
+          <button className={mode === 'substituir' ? 'on' : ''} onClick={() => setMode('substituir')}>Substituir horários dos dias importados</button>
+          <button className={mode === 'mesclar' ? 'on' : ''} onClick={() => setMode('mesclar')}>Juntar com os atuais</button>
+        </div>
+      )}
       {err && <div className="alert alert-err">{err}</div>}
     </Modal>
   );

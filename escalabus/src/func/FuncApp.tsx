@@ -214,18 +214,8 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
   const term = q.trim().toLowerCase();
   const visible = (e: Entry) => !term || e.driverName.toLowerCase().includes(term) || e.conductorName.toLowerCase().includes(term) || e.lineCode.includes(term) || e.busFleet.includes(term);
 
-  return (
-    <div className="app">
-      <aside className={`sidebar ${menu ? 'open' : ''}`}>
-        <div className="sb-brand">
-          <Logo size={34} />
-          <button className="sb-close" onClick={() => setMenu(false)} aria-label="Fechar menu"><Icon.close /></button>
-        </div>
-        <div className="fa-team">Equipe</div>
-        {list && me.person && <MonthHours list={list} />}
-        <nav className="sb-nav">
-          <div className="sb-group-title">Histórico de escalas</div>
-          {!list ? <p className="fa-muted-dark">Carregando…</p> : list.length === 0 ? <p className="fa-muted-dark">Nenhuma escala publicada ainda.</p> : list.map((w) => (
+  const history = (
+    !list ? <p className="fa-muted-dark">Carregando…</p> : list.length === 0 ? <p className="fa-muted-dark">Nenhuma escala publicada ainda.</p> : list.map((w) => (
             <button key={keyOf(w)} className={`sb-link fa-week ${sel === keyOf(w) ? 'active' : ''}`} onClick={() => { setSel(keyOf(w)); setMenu(false); setQ(''); }}>
               {w.kind === 'avulsa' ? <Icon.image /> : <Icon.calendar />}
               <span className="fa-week-text">
@@ -237,7 +227,21 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
               </span>
               {w.mine > 0 && <span className="fa-dot" />}
             </button>
-          ))}
+          ))
+  );
+
+  return (
+    <div className="app">
+      <aside className={`sidebar ${menu ? 'open' : ''}`}>
+        <div className="sb-brand">
+          <Logo size={34} />
+          <button className="sb-close" onClick={() => setMenu(false)} aria-label="Fechar menu"><Icon.close /></button>
+        </div>
+        <div className="fa-team">Equipe</div>
+        {list && me.person && <MonthHours list={list} />}
+        <nav className="sb-nav">
+          <div className="sb-group-title">Histórico de escalas</div>
+          {history}
         </nav>
         <div className="sb-footer">
           <InstallButton />
@@ -253,6 +257,16 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
         </div>
       </aside>
       {menu && <div className="sb-overlay" onClick={() => setMenu(false)} />}
+      {menu && (
+        <div className="sheet-backdrop fa-sheet" onClick={() => setMenu(false)}>
+          <div className="add-sheet" role="dialog" aria-label="Minhas escalas" onClick={(e) => e.stopPropagation()}>
+            <div className="add-grab" />
+            <h3>Minhas escalas</h3>
+            {list && me.person && <MonthHours list={list} />}
+            <div className="fa-sheet-list">{history}</div>
+          </div>
+        </div>
+      )}
 
       <div className="main">
         <header className="topbar2">

@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import { send } from '../api';
-import { useNovo } from '../components/useNovo';
 import { useApp } from '../state';
 import { Icon } from '../components/Icons';
 import { IconAction, PageHeader } from '../components/PageHeader';
@@ -10,7 +9,10 @@ import { SERVICE_DAY_LABEL, type Service } from '../../shared/types';
 import { serviceBusConflicts } from '../../shared/rules';
 import { crossesMidnight } from '../../shared/time';
 
-type Form = Omit<Service, 'id' | 'lineId' | 'busId'> & { id?: number; lineId: number | ''; busId: number | '' | null };
+export type ServiceFormData = Omit<Service, 'id' | 'lineId' | 'busId'> & { id?: number; lineId: number | ''; busId: number | '' | null };
+type Form = ServiceFormData;
+export const blankService: Form = { weekday: 8, code: '', lineId: '', busId: null, startTime: '05:00', endTime: '11:00', shiftName: '', active: true };
+const payload = (s: Form | Service) => ({ weekday: s.weekday, code: s.code ?? '', lineId: Number(s.lineId), busId: s.busId === '' || s.busId == null ? null : Number(s.busId), startTime: s.startTime, endTime: s.endTime, shiftName: s.shiftName, active: s.active });
 
 export function ServicosPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
@@ -18,7 +20,6 @@ export function ServicosPage() {
   const [lineF, setLineF] = useState('');
   const [status, setStatus] = useState('ativos');
   const [edit, setEdit] = useState<Form | null>(null);
-  useNovo(() => setEdit({ weekday: 8, code: '', lineId: '', busId: null, startTime: '05:00', endTime: '11:00', shiftName: '', active: true }));
 
   const lines = useMemo(() => new Map((catalog?.lines ?? []).map((l) => [l.id, l])), [catalog]);
   const buses = useMemo(() => new Map((catalog?.buses ?? []).map((b) => [b.id, b])), [catalog]);
@@ -27,20 +28,10 @@ export function ServicosPage() {
   ), [catalog, day, lineF, status]);
   if (!catalog) return <p>Carregando…</p>;
 
-  const conflictWith = (f: Form) => {
-    if (f.lineId === '' || f.busId === '' || f.busId == null || !f.active) return null;
-    const cand = { ...f, id: f.id ?? -1, lineId: f.lineId, busId: f.busId };
-    const others = catalog.services.filter((s) => s.id !== f.id);
-    const c = serviceBusConflicts([...others, cand]).find(([a, b]) => a.id === cand.id || b.id === cand.id);
-    if (!c) return null;
-    const o = c[0].id === cand.id ? c[1] : c[0];
-    return `Este carro já está em outro serviço ativo com horário sobreposto: ${SERVICE_DAY_LABEL[o.weekday]} ${o.startTime}–${o.endTime}.`;
-  };
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try { await fn(); toast(ok); await reloadCatalog(); } catch (e) { toast((e as Error).message, 'err'); }
   };
-  const payload = (s: Form | Service) => ({ weekday: s.weekday, code: s.code ?? '', lineId: Number(s.lineId), busId: s.busId === '' || s.busId == null ? null : Number(s.busId), startTime: s.startTime, endTime: s.endTime, shiftName: s.shiftName, active: s.active });
   const weekCount = catalog.services.filter((s) => s.weekday !== 0 && s.weekday !== 6).length;
   const copySaturday = () => {
     if (!confirm('Copiar os serviços ativos de SÁBADO como serviços de DIAS ÚTEIS (segunda a sexta)? Depois ajuste o que for diferente.')) return;
@@ -52,7 +43,7 @@ export function ServicosPage() {
       <PageHeader title="Serviços" subtitle="Cada serviço é uma vaga (motorista + cobrador) e serve de modelo para as escalas da semana e do fim de semana"
         right={<>
           {weekCount === 0 && <button className="btn" disabled={!online} onClick={copySaturday}>Copiar sábado → dias úteis</button>}
-          <button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ weekday: 8, code: '', lineId: '', busId: null, startTime: '05:00', endTime: '11:00', shiftName: '', active: true })}><Icon.plus /> Novo Serviço</button>
+          <button className="btn btn-primary" disabled={!online} onClick={() => setEdit(blankService)}><Icon.plus /> Novo Serviço</button>
         </>} />
       <div className="filters">
         <select value={day} onChange={(e) => setDay(e.target.value)} aria-label="Dia">
@@ -86,38 +77,55 @@ export function ServicosPage() {
           })}</tbody>
         </table></div>
       )}
-      {edit && (
-        <SimpleForm title={edit.id ? 'Editar serviço' : 'Novo serviço'} onClose={() => setEdit(null)} onSave={async () => {
-          if (edit.lineId === '') throw new Error('Escolha a linha.');
-          if (!edit.shiftName.trim()) throw new Error('Informe o turno.');
-          if (edit.startTime === edit.endTime) throw new Error('Saída e término não podem ser iguais.');
-          const c = conflictWith(edit);
-          if (c) throw new Error(c);
-          if (edit.id) await send('PUT', `/api/services/${edit.id}`, payload(edit)); else await send('POST', '/api/services', payload(edit));
-          toast('Serviço salvo.'); setEdit(null); await reloadCatalog();
-        }}>
-          <Field label="Dia da semana"><select value={edit.weekday} onChange={(e) => setEdit({ ...edit, weekday: Number(e.target.value) as Service['weekday'] })}>
-            {[8, 1, 2, 3, 4, 5, 6, 0].map((d) => <option key={d} value={d}>{SERVICE_DAY_LABEL[d]}</option>)}
-          </select></Field>
-          <Field label="Número do serviço (opcional)" hint="Número/tabela usado na folha (SEQ)."><input value={edit.code ?? ''} onChange={(e) => setEdit({ ...edit, code: e.target.value })} maxLength={20} /></Field>
-          <Field label="Linha"><select value={edit.lineId} onChange={(e) => setEdit({ ...edit, lineId: e.target.value ? Number(e.target.value) : '' })}>
-            <option value="">Selecione…</option>
-            {catalog.lines.filter((l) => l.active || l.id === edit.lineId).map((l) => <option key={l.id} value={l.id}>{l.code}{l.description ? ` – ${l.description}` : ''}</option>)}
-          </select></Field>
-          <Field label="Ônibus (carro)" hint="Pode ficar a definir; aparece como aviso na escala."><select value={edit.busId ?? ''} onChange={(e) => setEdit({ ...edit, busId: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">— a definir —</option>
-            {catalog.buses.filter((b) => b.active || b.id === edit.busId).map((b) => <option key={b.id} value={b.id}>{b.fleetNumber}{b.plate ? ` – ${b.plate}` : ''}</option>)}
-          </select></Field>
-          <div className="field-row">
-            <Field label="Saída"><input type="time" value={edit.startTime} onChange={(e) => setEdit({ ...edit, startTime: e.target.value })} /></Field>
-            <Field label="Término / rendição" hint={crossesMidnight(edit.startTime, edit.endTime) ? 'Termina no dia seguinte' : undefined}><input type="time" value={edit.endTime} onChange={(e) => setEdit({ ...edit, endTime: e.target.value })} /></Field>
-          </div>
-          <Field label="Turno"><input value={edit.shiftName} onChange={(e) => setEdit({ ...edit, shiftName: e.target.value })} list="shift-names" placeholder="Ex.: Manhã" maxLength={60} /></Field>
-          <datalist id="shift-names">{[...new Set([...catalog.services.map((s) => s.shiftName), ...catalog.people.map((p) => p.shiftName)])].map((s) => <option key={s} value={s} />)}</datalist>
-          <label className="check"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Ativo</label>
-          {conflictWith(edit) && <div className="alert alert-err">{conflictWith(edit)}</div>}
-        </SimpleForm>
-      )}
+      {edit && <ServiceForm initial={edit} onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); await reloadCatalog(); }} />}
     </div>
+  );
+}
+
+/** Formulário de serviço-modelo (novo ou edição), em modal. */
+export function ServiceForm({ initial, onClose, onSaved }: { initial: Form; onClose: () => void; onSaved: () => void | Promise<void> }) {
+  const { catalog, toast } = useApp();
+  const [edit, setEdit] = useState<Form>(initial);
+  if (!catalog) return null;
+  const conflictWith = (f: Form) => {
+    if (f.lineId === '' || f.busId === '' || f.busId == null || !f.active) return null;
+    const cand = { ...f, id: f.id ?? -1, lineId: f.lineId, busId: f.busId };
+    const others = catalog.services.filter((s) => s.id !== f.id);
+    const c = serviceBusConflicts([...others, cand]).find(([a, b]) => a.id === cand.id || b.id === cand.id);
+    if (!c) return null;
+    const o = c[0].id === cand.id ? c[1] : c[0];
+    return `Este carro já está em outro serviço ativo com horário sobreposto: ${SERVICE_DAY_LABEL[o.weekday]} ${o.startTime}–${o.endTime}.`;
+  };
+  return (
+    <SimpleForm title={edit.id ? 'Editar serviço' : 'Novo serviço'} onClose={onClose} onSave={async () => {
+      if (edit.lineId === '') throw new Error('Escolha a linha.');
+      if (!edit.shiftName.trim()) throw new Error('Informe o turno.');
+      if (edit.startTime === edit.endTime) throw new Error('Saída e término não podem ser iguais.');
+      const c = conflictWith(edit);
+      if (c) throw new Error(c);
+      if (edit.id) await send('PUT', `/api/services/${edit.id}`, payload(edit)); else await send('POST', '/api/services', payload(edit));
+      toast('Serviço salvo.'); await onSaved();
+    }}>
+      <Field label="Dia da semana"><select value={edit.weekday} onChange={(e) => setEdit({ ...edit, weekday: Number(e.target.value) as Service['weekday'] })}>
+        {[8, 1, 2, 3, 4, 5, 6, 0].map((d) => <option key={d} value={d}>{SERVICE_DAY_LABEL[d]}</option>)}
+      </select></Field>
+      <Field label="Número do serviço (opcional)" hint="Número/tabela usado na folha (SEQ)."><input value={edit.code ?? ''} onChange={(e) => setEdit({ ...edit, code: e.target.value })} maxLength={20} /></Field>
+      <Field label="Linha"><select value={edit.lineId} onChange={(e) => setEdit({ ...edit, lineId: e.target.value ? Number(e.target.value) : '' })}>
+        <option value="">Selecione…</option>
+        {catalog.lines.filter((l) => l.active || l.id === edit.lineId).map((l) => <option key={l.id} value={l.id}>{l.code}{l.description ? ` – ${l.description}` : ''}</option>)}
+      </select></Field>
+      <Field label="Ônibus (carro)" hint="Pode ficar a definir; aparece como aviso na escala."><select value={edit.busId ?? ''} onChange={(e) => setEdit({ ...edit, busId: e.target.value ? Number(e.target.value) : null })}>
+        <option value="">— a definir —</option>
+        {catalog.buses.filter((b) => b.active || b.id === edit.busId).map((b) => <option key={b.id} value={b.id}>{b.fleetNumber}{b.plate ? ` – ${b.plate}` : ''}</option>)}
+      </select></Field>
+      <div className="field-row">
+        <Field label="Saída"><input type="time" value={edit.startTime} onChange={(e) => setEdit({ ...edit, startTime: e.target.value })} /></Field>
+        <Field label="Término / rendição" hint={crossesMidnight(edit.startTime, edit.endTime) ? 'Termina no dia seguinte' : undefined}><input type="time" value={edit.endTime} onChange={(e) => setEdit({ ...edit, endTime: e.target.value })} /></Field>
+      </div>
+      <Field label="Turno"><input value={edit.shiftName} onChange={(e) => setEdit({ ...edit, shiftName: e.target.value })} list="shift-names" placeholder="Ex.: Manhã" maxLength={60} /></Field>
+      <datalist id="shift-names">{[...new Set([...catalog.services.map((s) => s.shiftName), ...catalog.people.map((p) => p.shiftName)])].map((s) => <option key={s} value={s} />)}</datalist>
+      <label className="check"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Ativo</label>
+      {conflictWith(edit) && <div className="alert alert-err">{conflictWith(edit)}</div>}
+    </SimpleForm>
   );
 }

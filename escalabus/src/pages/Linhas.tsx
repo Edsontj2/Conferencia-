@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { get, send } from '../api';
-import { GtfsImport, TimesEditor, type TimesByDay } from '../components/LineTimes';
+import { MoovitImport, TimesEditor, type TimesByDay } from '../components/LineTimes';
 import { useApp } from '../state';
 import { Icon } from '../components/Icons';
-import { useNovo } from '../components/useNovo';
 import { IconAction, PageHeader } from '../components/PageHeader';
 import { ActiveBadge, Empty, Field, Modal } from '../components/ui';
 import type { Bus, Line } from '../../shared/types';
@@ -12,9 +11,8 @@ export function LinhasPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState<Partial<Line> | null>(null);
-  useNovo(() => setEdit({ code: '', description: '', active: true }));
   const [times, setTimes] = useState<Record<number, TimesByDay & { source: string }>>({});
-  const [gtfs, setGtfs] = useState(false);
+  const [moovit, setMoovit] = useState<string | null>(null);
   const [editTimes, setEditTimes] = useState<Line | null>(null);
   const loadTimes = () => get<Record<number, TimesByDay & { source: string }>>('/api/line-times').then(setTimes).catch(() => {});
   useEffect(() => { void loadTimes(); }, []);
@@ -29,9 +27,9 @@ export function LinhasPage() {
   };
   return (
     <div>
-      <PageHeader title="Linhas de Ônibus" subtitle="Códigos, itinerários e horários das linhas (importáveis do GTFS do GDF)"
+      <PageHeader title="Linhas de Ônibus" subtitle="Códigos, itinerários e horários das linhas (importáveis do Moovit)"
         right={<>
-          <button className="btn" disabled={!online} onClick={() => setGtfs(true)}>Importar do GTFS (GDF)</button>
+          <button className="btn" disabled={!online} onClick={() => setMoovit('')}>Importar do Moovit</button>
           <button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ code: '', description: '', active: true })}><Icon.plus /> Nova Linha</button>
         </>} />
       <div className="panel">
@@ -45,11 +43,12 @@ export function LinhasPage() {
               <tr key={l.id} className={l.active ? '' : 'row-off'}>
                 <td className="strong">{l.code}</td><td>{l.description}</td>
                 <td className="nowrap">{times[l.id] ? <button className="link-btn" onClick={() => setEditTimes(l)}>
-                  {times[l.id].util.length} úteis · {times[l.id].sabado.length} sáb · {times[l.id].domingo.length} dom{times[l.id].source === 'gtfs' ? ' (GTFS)' : ''}</button>
+                  {times[l.id].util.length} úteis · {times[l.id].sabado.length} sáb · {times[l.id].domingo.length} dom{times[l.id].source === 'gtfs' ? ' (GTFS)' : times[l.id].source === 'moovit' ? ' (Moovit)' : ''}</button>
                   : <button className="link-btn muted" disabled={!online} onClick={() => setEditTimes(l)}>adicionar</button>}</td>
                 <td><ActiveBadge active={l.active} /></td><td>{used}</td>
                 <td className="c"><span className="row-actions">
                   <IconAction title="Editar" disabled={!online} onClick={() => setEdit(l)}><Icon.edit /></IconAction>
+                  <IconAction kind="neutral" title="Atualizar pelo Moovit" disabled={!online} onClick={() => setMoovit(l.code)}><Icon.upload /></IconAction>
                   <IconAction kind="neutral" title={l.active ? 'Inativar' : 'Reativar'} disabled={!online} onClick={() => void act(() => send('PUT', `/api/lines/${l.id}`, { ...l, active: !l.active }), 'Situação alterada.')}><Icon.power /></IconAction>
                   <IconAction kind="danger" title={used ? 'Já usada em escalas: inative em vez de excluir' : 'Excluir'} disabled={!online || used > 0} onClick={() => { if (confirm(`Excluir a linha ${l.code}?`)) void act(() => send('DELETE', `/api/lines/${l.id}`), 'Linha excluída.'); }}><Icon.trash /></IconAction>
                 </span></td>
@@ -59,20 +58,9 @@ export function LinhasPage() {
         </table></div>
       )}
       </div>
-      {gtfs && <GtfsImport existingCodes={catalog.lines.map((l) => l.code)} onClose={() => setGtfs(false)} onDone={() => { setGtfs(false); void reloadCatalog(); void loadTimes(); }} />}
+      {moovit != null && <MoovitImport lines={catalog.lines} times={times} initialCode={moovit} onClose={() => setMoovit(null)} onDone={() => { setMoovit(null); toast('Linha importada do Moovit.'); void reloadCatalog(); void loadTimes(); }} />}
       {editTimes && <TimesEditor lineId={editTimes.id} code={editTimes.code} initial={times[editTimes.id]} onClose={() => setEditTimes(null)} onSaved={() => { setEditTimes(null); toast('Horários salvos.'); void loadTimes(); }} />}
-      {edit && (
-        <SimpleForm title={edit.id ? 'Editar linha' : 'Nova linha'} onClose={() => setEdit(null)}
-          onSave={async () => {
-            const body = { code: edit.code ?? '', description: edit.description || null, active: edit.active ?? true };
-            if (edit.id) await send('PUT', `/api/lines/${edit.id}`, body); else await send('POST', '/api/lines', body);
-            toast('Linha salva.'); setEdit(null); await reloadCatalog();
-          }}>
-          <Field label="Código da linha" hint="Ex.: 0.783 ou 141.8"><input value={edit.code ?? ''} onChange={(e) => setEdit({ ...edit, code: e.target.value })} maxLength={30} /></Field>
-          <Field label="Descrição / itinerário (opcional)"><input value={edit.description ?? ''} onChange={(e) => setEdit({ ...edit, description: e.target.value })} maxLength={200} /></Field>
-          <label className="check"><input type="checkbox" checked={edit.active ?? true} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Ativa</label>
-        </SimpleForm>
-      )}
+      {edit && <LineForm initial={edit} onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); await reloadCatalog(); }} />}
     </div>
   );
 }
@@ -81,7 +69,6 @@ export function OnibusPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState<Partial<Bus> | null>(null);
-  useNovo(() => setEdit({ fleetNumber: '', plate: '', active: true }));
   const list = useMemo(() => (catalog?.buses ?? []).filter((b) => {
     const t = q.trim().toLowerCase();
     return !t || b.fleetNumber.toLowerCase().includes(t) || b.plate.toLowerCase().includes(t);
@@ -115,19 +102,44 @@ export function OnibusPage() {
         </table></div>
       )}
       </div>
-      {edit && (
-        <SimpleForm title={edit.id ? 'Editar ônibus' : 'Novo ônibus'} onClose={() => setEdit(null)}
-          onSave={async () => {
-            const body = { fleetNumber: edit.fleetNumber ?? '', plate: (edit.plate ?? '').toUpperCase(), active: edit.active ?? true };
-            if (edit.id) await send('PUT', `/api/buses/${edit.id}`, body); else await send('POST', '/api/buses', body);
-            toast('Ônibus salvo.'); setEdit(null); await reloadCatalog();
-          }}>
-          <Field label="Número de frota (carro)"><input value={edit.fleetNumber ?? ''} onChange={(e) => setEdit({ ...edit, fleetNumber: e.target.value })} maxLength={20} /></Field>
-          <Field label="Placa (opcional)" hint="Ex.: ABC1D23 ou ABC-1234"><input value={edit.plate ?? ''} onChange={(e) => setEdit({ ...edit, plate: e.target.value.toUpperCase() })} maxLength={8} /></Field>
-          <label className="check"><input type="checkbox" checked={edit.active ?? true} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Ativo</label>
-        </SimpleForm>
-      )}
+      {edit && <BusForm initial={edit} onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); await reloadCatalog(); }} />}
     </div>
+  );
+}
+
+/** Formulário de linha (novo ou edição), em modal. */
+export function LineForm({ initial, onClose, onSaved }: { initial: Partial<Line>; onClose: () => void; onSaved: () => void | Promise<void> }) {
+  const { toast } = useApp();
+  const [edit, setEdit] = useState<Partial<Line>>(initial);
+  return (
+    <SimpleForm title={edit.id ? 'Editar linha' : 'Nova linha'} onClose={onClose}
+      onSave={async () => {
+        const body = { code: edit.code ?? '', description: edit.description || null, active: edit.active ?? true };
+        if (edit.id) await send('PUT', `/api/lines/${edit.id}`, body); else await send('POST', '/api/lines', body);
+        toast('Linha salva.'); await onSaved();
+      }}>
+      <Field label="Código da linha" hint="Ex.: 0.783 ou 141.8"><input value={edit.code ?? ''} onChange={(e) => setEdit({ ...edit, code: e.target.value })} maxLength={30} /></Field>
+      <Field label="Descrição / itinerário (opcional)"><input value={edit.description ?? ''} onChange={(e) => setEdit({ ...edit, description: e.target.value })} maxLength={200} /></Field>
+      <label className="check"><input type="checkbox" checked={edit.active ?? true} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Ativa</label>
+    </SimpleForm>
+  );
+}
+
+/** Formulário de ônibus (novo ou edição), em modal. */
+export function BusForm({ initial, onClose, onSaved }: { initial: Partial<Bus>; onClose: () => void; onSaved: () => void | Promise<void> }) {
+  const { toast } = useApp();
+  const [edit, setEdit] = useState<Partial<Bus>>(initial);
+  return (
+    <SimpleForm title={edit.id ? 'Editar ônibus' : 'Novo ônibus'} onClose={onClose}
+      onSave={async () => {
+        const body = { fleetNumber: edit.fleetNumber ?? '', plate: (edit.plate ?? '').toUpperCase(), active: edit.active ?? true };
+        if (edit.id) await send('PUT', `/api/buses/${edit.id}`, body); else await send('POST', '/api/buses', body);
+        toast('Ônibus salvo.'); await onSaved();
+      }}>
+      <Field label="Número de frota (carro)"><input value={edit.fleetNumber ?? ''} onChange={(e) => setEdit({ ...edit, fleetNumber: e.target.value })} maxLength={20} /></Field>
+      <Field label="Placa (opcional)" hint="Ex.: ABC1D23 ou ABC-1234"><input value={edit.plate ?? ''} onChange={(e) => setEdit({ ...edit, plate: e.target.value.toUpperCase() })} maxLength={8} /></Field>
+      <label className="check"><input type="checkbox" checked={edit.active ?? true} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Ativo</label>
+    </SimpleForm>
   );
 }
 

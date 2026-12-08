@@ -90,3 +90,13 @@
   .fa-stat strong { font-size: 1.15rem; }
   .fa-stat small { font-size: .7rem; line-height: 1.2; }
 }
+/* celular: escalas numa folha de baixo (sem barra lateral) */
+@media (min-width: 961px) { .fa-sheet { display: none !important; } }
+.fa-sheet .fa-hours { margin: 0 0 .8rem; background: #eef2ff; border-color: #c7d2fe; }
+.fa-sheet .fa-hours-row { color: #475569; }
+.fa-sheet .fa-hours-row strong { color: #1e1b4b; }
+.fa-sheet .fa-hours-row small, .fa-sheet .fa-hours p { color: #64748b; }
+.fa-sheet-list { display: grid; gap: .4rem; }
+.fa-sheet-list .sb-link { color: #334155; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; }
+.fa-sheet-list .sb-link.active { background: linear-gradient(135deg, #6366f1, #3b82f6); color: #fff; border-color: transparent; }
+.fa-sheet-list .fa-muted-dark { color: var(--muted); }
