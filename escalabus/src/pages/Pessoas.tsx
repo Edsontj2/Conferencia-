@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ApiError, send } from '../api';
 import { useApp } from '../state';
 import { Icon } from '../components/Icons';
+import { useNovo } from '../components/useNovo';
 import { IconAction, PageHeader } from '../components/PageHeader';
 import { ActiveBadge, Empty, Field, Modal } from '../components/ui';
 import type { Person } from '../../shared/types';
@@ -20,6 +21,7 @@ export function PessoasPage() {
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('ativos');
   const [edit, setEdit] = useState<Form | null>(null);
+  useNovo((v) => setEdit({ ...blank, role: v === 'cobrador' ? 'cobrador' : 'motorista' }));
 
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();

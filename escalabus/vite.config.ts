@@ -45,6 +45,7 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/manual\//, /^\/func/],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        importScripts: ['/sw-notify.js'],
       },
     }),
     funcOwnManifest(),

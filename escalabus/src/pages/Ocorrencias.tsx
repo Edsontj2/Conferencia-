@@ -4,6 +4,7 @@ import { get, send } from '../api';
 import { PageHeader, IconAction } from '../components/PageHeader';
 import { Empty, Field } from '../components/ui';
 import { Icon } from '../components/Icons';
+import { useNovo } from '../components/useNovo';
 import { addDays, dayLabel, fmtDate, todayLocal } from '../../shared/time';
 import { mondayOf } from '../../shared/week';
 import { OCC_LABEL } from '../../shared/occurrences';
@@ -29,6 +30,10 @@ export function OcorrenciasPage() {
   const [dbl, setDbl] = useState(addDays(monday, 5));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  useNovo((v) => {
+    if (v === 'ausencia' || v === 'sobra') setKind(v);
+    setTimeout(() => { const el = document.getElementById('occ-name'); el?.scrollIntoView({ block: 'center' }); el?.focus(); }, 50);
+  });
 
   const people = useMemo(() => (catalog?.people ?? []).filter((p) => p.active), [catalog]);
   const person = people.find((p) => p.name === name.trim().toUpperCase());
@@ -70,7 +75,7 @@ export function OcorrenciasPage() {
         </p>
         <div className="form-grid two">
           <Field label="Pessoa">
-            <input list="occ-people" value={name} onChange={(e) => setName(e.target.value)} placeholder="Digite o nome" />
+            <input id="occ-name" list="occ-people" value={name} onChange={(e) => setName(e.target.value)} placeholder="Digite o nome" />
             <datalist id="occ-people">{people.map((p) => <option key={p.id} value={p.name}>{p.role}</option>)}</datalist>
           </Field>
           {kind === 'sobra' ? (<>
