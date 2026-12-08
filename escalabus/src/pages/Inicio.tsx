@@ -10,7 +10,7 @@ import { addDays, fmtDate, fmtHours, nextSaturday, sundayOf, todayLocal } from '
 import { mondayOf } from '../../shared/week';
 
 export function InicioPage() {
-  const { catalog, me } = useApp();
+  const { catalog } = useApp();
   const sat = nextSaturday(todayLocal());
   const [next, setNext] = useState<WeekendData | null>(null);
   const [recent, setRecent] = useState<ScheduleMeta[] | null>(null);
@@ -28,65 +28,73 @@ export function InicioPage() {
   const s = next?.schedule;
   const open = s ? s.entries.reduce((n, e) => n + (e.driverId ? 0 : 1) + (e.conductorId ? 0 : 1), 0) : 0;
   const warnings = next?.issues.filter((i) => i.severity === 'warning') ?? [];
-  const hour = new Date().getHours();
-  const greet = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
+
+  const slots = s ? s.entries.length * 2 : 0;
+  const pct = slots ? Math.round((100 * (slots - open)) / slots) : 0;
 
   return (
     <div className="dash">
-      <PageHeader title="Dashboard" subtitle={`${greet}, ${me?.username}! Horas da equipe e escalas${catalog ? ` · ${catalog.settings.companyName}` : ''}.`} />
-
-      <HoursPanel />
-
-      <section className="hero card">
-        <div className="hero-main">
-          <span className="eyebrow">Próximo fim de semana</span>
-          <h3>Sábado {fmtDate(sat)} e domingo {fmtDate(sundayOf(sat))}</h3>
-          <div className="hero-status">
-            {s ? <StatusBadge status={s.status} /> : <span className="badge badge-off">Sem escala</span>}
-            {s && <span className="muted small">{s.entries.length} serviços · atualizada {fmtDateTime(s.updatedAt)}</span>}
-          </div>
-          {s && open > 0 && <p className="hero-warn"><Icon.alert /> {open} vaga(s) sem preenchimento</p>}
-          {s?.status === 'confirmada' && <p className="hero-ok"><Icon.check /> Escala confirmada e pronta para envio</p>}
-          {warnings.length > 0 && !s && <p className="muted small">{warnings[0].message}</p>}
-        </div>
-        <div className="hero-actions">
-          <Link className="btn btn-primary" to={`/escala?sabado=${sat}`}><Icon.dice /> {s ? 'Abrir escala' : 'Gerar escala'}</Link>
-          {s && <Link className="btn" to={`/relatorio?sabado=${sat}`}><Icon.report /> Relatório e WhatsApp</Link>}
-        </div>
-      </section>
+      <PageHeader title="Visão geral" subtitle={`Horas da equipe e escalas${catalog ? ` · ${catalog.settings.companyName}` : ''}.`} />
 
       <div className="stats">
-        <Stat to="/pessoas" icon={<Icon.people />} label="Motoristas ativos" value={drivers} />
-        <Stat to="/pessoas" icon={<Icon.people />} label="Cobradores ativos" value={conductors} />
-        <Stat to="/linhas" icon={<Icon.route />} label="Linhas ativas" value={catalog?.lines.filter((l) => l.active).length ?? 0} />
-        <Stat to="/onibus" icon={<Icon.bus />} label="Carros ativos" value={catalog?.buses.filter((b) => b.active).length ?? 0} />
-        <Stat to="/servicos" icon={<Icon.clock />} label="Serviços dias úteis" value={catalog?.services.filter((x) => x.active && x.weekday !== 0 && x.weekday !== 6).length ?? 0} />
-        <Stat to="/servicos" icon={<Icon.clock />} label="Serviços sábado / domingo" value={`${svcSat} / ${svcSun}`} />
+        <Stat to="/pessoas" tone="blue" icon={<Icon.people />} label="Motoristas ativos" value={drivers} />
+        <Stat to="/pessoas" tone="amber" icon={<Icon.people />} label="Cobradores ativos" value={conductors} />
+        <Stat to="/linhas" tone="violet" icon={<Icon.route />} label="Linhas ativas" value={catalog?.lines.filter((l) => l.active).length ?? 0} />
+        <Stat to="/onibus" tone="green" icon={<Icon.bus />} label="Carros ativos" value={catalog?.buses.filter((b) => b.active).length ?? 0} />
+        <Stat to="/servicos" tone="pink" icon={<Icon.clock />} label="Serviços dias úteis" value={catalog?.services.filter((x) => x.active && x.weekday !== 0 && x.weekday !== 6).length ?? 0} />
+        <Stat to="/servicos" tone="cyan" icon={<Icon.calendar />} label="Serviços sáb / dom" value={`${svcSat} / ${svcSun}`} />
       </div>
 
-      <section className="card">
-        <div className="card-head"><h3>Escalas recentes</h3><Link to="/historico" className="link">Ver histórico</Link></div>
-        {!recent ? <p className="muted">Carregando…</p> : recent.length === 0 ? <p className="muted">Nenhuma escala ainda.</p> : (
-          <ul className="list">
-            {recent.map((r) => (
-              <li key={r.id}>
-                <Link to={`/escala?sabado=${r.saturday}`}>
-                  <span className="list-date"><Icon.calendar /> {fmtDate(r.saturday)} – {fmtDate(r.sunday)}</span>
-                  <span className="muted small">{r.entryCount} serviços{r.openCount ? ` · ${r.openCount} incompletos` : ''}</span>
-                  <StatusBadge status={r.status} />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <div className="dash-grid">
+        <section className="goal">
+          <div className="goal-top">
+            <span className="goal-eyebrow">Próximo fim de semana</span>
+            {s ? <StatusBadge status={s.status} /> : <span className="badge badge-off">Sem escala</span>}
+          </div>
+          <h3>Sábado {fmtDate(sat)} e domingo {fmtDate(sundayOf(sat))}</h3>
+          <p className="goal-sub">
+            {s ? `${s.entries.length} serviços · atualizada ${fmtDateTime(s.updatedAt)}` : warnings[0]?.message ?? 'Ainda não gerada.'}
+          </p>
+          <div className="goal-bar"><span style={{ width: `${pct}%` }} /></div>
+          <div className="goal-foot">
+            <span>{s ? (open > 0 ? <><Icon.alert /> {open} vaga(s) sem preenchimento</> : <><Icon.check /> Todas as vagas preenchidas</>) : 'Gere a escala para começar'}</span>
+            <strong>{pct}%</strong>
+          </div>
+          <div className="goal-actions">
+            {s && <Link className="goal-link" to={`/relatorio?sabado=${sat}`}><Icon.report /> Relatório e WhatsApp</Link>}
+            <Link className="goal-go" to={`/escala?sabado=${sat}`} aria-label={s ? 'Abrir escala' : 'Gerar escala'} title={s ? 'Abrir escala' : 'Gerar escala'}><Icon.arrowRight /></Link>
+          </div>
+        </section>
+
+        <section className="card recent">
+          <div className="card-head"><h3>Escalas recentes</h3><Link to="/historico" className="link">Ver todas</Link></div>
+          {!recent ? <p className="muted">Carregando…</p> : recent.length === 0 ? <p className="muted">Nenhuma escala ainda.</p> : (
+            <ul className="tasks">
+              {recent.map((r) => (
+                <li key={r.id}>
+                  <Link to={`/escala?sabado=${r.saturday}`}>
+                    <span className={`task-check ${r.status === 'confirmada' ? 'done' : ''}`}><Icon.check /></span>
+                    <span className="task-text">
+                      <strong>{fmtDate(r.saturday).slice(0, 5)} – {fmtDate(r.sunday)}</strong>
+                      <small>{r.entryCount} serviços{r.openCount ? ` · ${r.openCount} incompletos` : ''}</small>
+                    </span>
+                    <StatusBadge status={r.status} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <HoursPanel />
     </div>
   );
 }
 
-function Stat({ to, icon, label, value }: { to: string; icon: React.ReactNode; label: string; value: number | string }) {
+function Stat({ to, icon, label, value, tone }: { to: string; icon: React.ReactNode; label: string; value: number | string; tone: string }) {
   return (
-    <Link to={to} className="stat card">
+    <Link to={to} className={`stat card tone-${tone}`}>
       <span className="stat-icon">{icon}</span>
       <span className="stat-value">{value}</span>
       <span className="stat-label">{label}</span>

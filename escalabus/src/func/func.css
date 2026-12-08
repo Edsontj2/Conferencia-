@@ -63,3 +63,30 @@
 .fa-hours-row small { color: #94a3b8; font-size: .72rem; }
 .fa-hours p { margin: .5rem 0 0; font-size: .7rem; color: #94a3b8; }
 .fa-week-tabs { overflow-x: auto; }
+
+/* ===== Tema "vidro azul" ===== */
+.fa-auth { background: radial-gradient(700px 420px at 100% 0%, rgba(165, 180, 252, .7), transparent 60%), radial-gradient(700px 480px at 0% 100%, rgba(147, 197, 253, .6), transparent 60%), linear-gradient(180deg, #f3f5fd, #e6ecfb); }
+.fa-card { background: rgba(255, 255, 255, .82); border: 1px solid rgba(255, 255, 255, .9); border-radius: 26px; box-shadow: 0 24px 50px rgba(67, 83, 160, .18); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.fa-tabs { border-radius: 999px; background: rgba(226, 232, 248, .9); }
+.fa-tabs button { border-radius: 999px; }
+.fa-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin-bottom: 1.1rem; }
+.fa-stat { display: flex; flex-direction: column; gap: .15rem; padding: 1rem 1.1rem; border-radius: var(--r-xl); background: var(--glass); border: 1px solid var(--glass-line); box-shadow: var(--soft-shadow); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.fa-stat .stat-icon { margin-bottom: .35rem; }
+.fa-stat strong { font-size: 1.45rem; font-weight: 800; letter-spacing: -.02em; }
+.fa-stat small { color: var(--muted); font-size: .8rem; }
+.fa-mine { border-radius: var(--r-xl); padding: 1.3rem 1.35rem; background: linear-gradient(135deg, #6366f1 0%, #3b82f6 55%, #60a5fa 100%); box-shadow: 0 18px 36px rgba(79, 70, 229, .3); position: relative; overflow: hidden; }
+.fa-mine::after { content: ''; position: absolute; width: 220px; height: 220px; right: -80px; top: -100px; border-radius: 50%; background: rgba(255, 255, 255, .14); pointer-events: none; }
+.fa-mine > * { position: relative; z-index: 1; }
+.fa-mine-card { border-radius: 18px; background: rgba(255, 255, 255, .95); box-shadow: 0 6px 16px rgba(30, 41, 99, .15); }
+.fa-mine-day { color: #4f46e5; }
+.fa-card-row { border-radius: 16px; background: rgba(255, 255, 255, .8); }
+.fa-card-row.fa-row-mine { background: #eef2ff; border-color: #a5b4fc; }
+.fa-row-mine td { background: #eef2ff !important; }
+.fa-hours { background: rgba(99, 102, 241, .16); border-color: rgba(129, 140, 248, .25); border-radius: 16px; }
+.fa-photo { border-radius: 18px; }
+@media (max-width: 960px) {
+  .fa-stats { gap: .55rem; }
+  .fa-stat { padding: .75rem .6rem; align-items: center; text-align: center; }
+  .fa-stat strong { font-size: 1.15rem; }
+  .fa-stat small { font-size: .7rem; line-height: 1.2; }
+}

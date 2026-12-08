@@ -27,6 +27,25 @@ const weekendText = (sat: string) => {
 /** Sábado do fim de semana atual (ou do próximo, de segunda a sexta). */
 const currentSaturday = () => { const t = todayLocal(); const wd = weekdayOf(t); return wd === 0 ? addDays(t, -1) : addDays(t, (6 - wd + 7) % 7); };
 
+/** A próxima escala (a mais próxima a partir de hoje; no fim de semana, a do fim de semana atual). */
+function upcomingOf(items: ListItem[]): ListItem | undefined {
+  const today = todayLocal();
+  const cur = currentSaturday();
+  const up = [...items].filter((w) => (w.kind === 'fds' ? w.saturday >= cur : w.kind === 'semana' ? addDays(w.monday, 4) >= today : w.date >= today)).sort((a, b) => a.date.localeCompare(b.date))[0];
+  return up ?? items[0];
+}
+/** Minutos e serviços do funcionário num mês (AAAA-MM), somando as escalas publicadas. */
+function monthSum(list: ListItem[], ym: string) {
+  let min = 0; let n = 0;
+  for (const w of list) {
+    if (!w.mine || !w.minutes) continue;
+    if (w.date.slice(0, 7) === ym) { min += w.minutes; n += w.mine; } // fim de semana conta no mês do sábado
+  }
+  return { min, n };
+}
+const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; };
+const firstName = (n: string) => { const f = n.trim().split(/\s+/)[0] ?? ''; return f.charAt(0).toUpperCase() + f.slice(1).toLowerCase(); };
+
 export function FuncApp() {
   const [me, setMe] = useState<Me | null>(null);
   const [checked, setChecked] = useState(false);
@@ -150,16 +169,18 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
   const [q, setQ] = useState('');
   const [pwOpen, setPwOpen] = useState(false);
   const pid = me.person?.id ?? null;
+  const fullName = me.person?.name ?? me.fullName;
+  const hello = firstName(me.fullName || fullName);
+  const initials = fullName.slice(0, 2).toUpperCase();
+  const ym = todayLocal().slice(0, 7);
+  const thisMonth = useMemo(() => monthSum(list ?? [], ym), [list, ym]);
+  const goNext = () => { const u = list && upcomingOf(list); if (u) { setSel(keyOf(u)); setQ(''); } window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
   useEffect(() => {
     getCached<ListItem[]>('/api/func/schedules').then((r) => {
       const items = r.data.map((w) => (w.kind ? w : { ...(w as object), kind: 'fds', date: (w as { saturday: string }).saturday } as ListItem));
       setList(items);
-      // abre a próxima escala (a mais próxima a partir de hoje; no fim de semana, a do fim de semana atual)
-      const today = todayLocal();
-      const cur = currentSaturday();
-      const upcoming = [...items].filter((w) => (w.kind === 'fds' ? w.saturday >= cur : w.kind === 'semana' ? addDays(w.monday, 4) >= today : w.date >= today)).sort((a, b) => a.date.localeCompare(b.date))[0];
-      const first = upcoming ?? items[0];
+      const first = upcomingOf(items);
       setSel(first ? keyOf(first) : null);
     }).catch((e) => setErr(e.message));
   }, []);
@@ -234,12 +255,33 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
       {menu && <div className="sb-overlay" onClick={() => setMenu(false)} />}
 
       <div className="main">
+        <header className="topbar2">
+          <div className="tb-hello">
+            <span className="tb-day">{me.companyName}</span>
+            <h2>{greeting()}, {hello}! <span aria-hidden="true">👋</span></h2>
+          </div>
+          <div className="tb-actions">
+            <button className="tb-round" onClick={() => setPwOpen(true)} title="Alterar senha" aria-label="Alterar senha"><Icon.settings /></button>
+            <div className="avatar">{initials}</div>
+          </div>
+        </header>
         <header className="mobile-bar">
-          <button className="mobile-menu" onClick={() => setMenu(true)} aria-label="Abrir menu"><Icon.menu /></button>
-          <Logo size={32} />
+          <div className="avatar">{initials}</div>
+          <div className="mb-hello">
+            <span>{greeting()}</span>
+            <strong>Olá, {hello} 👋</strong>
+          </div>
+          <button className="mb-round" onClick={() => setMenu(true)} aria-label="Histórico de escalas"><Icon.calendar /></button>
         </header>
         {!online && <div className="notice notice-err"><Icon.wifiOff /> Sem internet — mostrando a última escala salva{savedAt && fromCache ? ` (${new Date(savedAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })})` : ''}.</div>}
         <main className="content fa-content">
+          {list && me.person && (
+            <div className="fa-stats">
+              <div className="fa-stat tone-blue"><span className="stat-icon"><Icon.clock /></span><strong>{fmtHours(thisMonth.min)}</strong><small>Horas em {MESES[Number(ym.slice(5, 7)) - 1]}</small></div>
+              <div className="fa-stat tone-violet"><span className="stat-icon"><Icon.bus /></span><strong>{thisMonth.n}</strong><small>Serviços no mês</small></div>
+              <div className="fa-stat tone-amber"><span className="stat-icon"><Icon.calendar /></span><strong>{list.filter((w) => w.mine > 0).length}</strong><small>Escalas com você</small></div>
+            </div>
+          )}
           <div className="ph">
             <div className="ph-text">
               <h1>{extra ? extra.title : week ? 'Escala da semana' : detail ? 'Escala do fim de semana' : 'Minha escala'}</h1>
@@ -335,6 +377,13 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
           )}
         </main>
       </div>
+      <nav className="tabbar" aria-label="Navegação">
+        <button className="tab active" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}><Icon.home /><span>Início</span></button>
+        <button className={`tab ${menu ? 'active' : ''}`} onClick={() => setMenu(true)}><Icon.calendar /><span>Escalas</span></button>
+        <button className="tab-fab" onClick={goNext} aria-label="Próxima escala" title="Próxima escala"><Icon.arrowRight /></button>
+        <button className="tab" onClick={() => setPwOpen(true)}><Icon.settings /><span>Senha</span></button>
+        <button className="tab" onClick={onLogout}><Icon.logout /><span>Sair</span></button>
+      </nav>
       {pwOpen && <PasswordDialog online={online} onClose={() => setPwOpen(false)} />}
     </div>
   );
@@ -463,15 +512,7 @@ const MESES_CAP = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', '
 function MonthHours({ list }: { list: ListItem[] }) {
   const today = todayLocal();
   const months = [today.slice(0, 7), addDays(`${today.slice(0, 7)}-01`, -1).slice(0, 7)];
-  const sum = (ym: string) => {
-    let min = 0; let n = 0;
-    for (const w of list) {
-      if (!w.mine || !w.minutes) continue;
-      // fim de semana conta no mês do sábado
-      if (w.date.slice(0, 7) === ym) { min += w.minutes; n += w.mine; }
-    }
-    return { min, n };
-  };
+  const sum = (ym: string) => monthSum(list, ym);
   return (
     <div className="fa-hours">
       {months.map((ym) => {
