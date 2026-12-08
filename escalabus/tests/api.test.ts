@@ -568,3 +568,34 @@ describe('repetição da escala e faltas/sobras (alternância desligada)', () =>
     expect(diff).toHaveLength(1);
   });
 });
+
+describe('sábado sim, sábado não (alternância ligada)', () => {
+  beforeEach(async () => { await setup(); });
+  afterEach(async () => { await db.close(); });
+
+  it('fim de semana repete o de duas semanas antes e não repete quem trabalhou no anterior', async () => {
+    for (const k of ['m1', 'm2', 'm3', 'm4', 'c1', 'c2', 'c3', 'c4']) {
+      await post('/api/people', { name: `Pessoa ${k}`, role: k[0] === 'm' ? 'motorista' : 'cobrador', shiftName: 'Geral', availStart: '00:00', availEnd: '00:00', whatsapp: null, active: true }).expect(201);
+    }
+    const l = (await post('/api/lines', { code: '0.783', description: null, active: true }).expect(201)).body.id;
+    const b1 = (await post('/api/buses', { fleetNumber: '1', plate: '', active: true }).expect(201)).body.id;
+    const b2 = (await post('/api/buses', { fleetNumber: '2', plate: '', active: true }).expect(201)).body.id;
+    await post('/api/services', { weekday: 6, lineId: l, busId: b1, startTime: '05:00', endTime: '11:00', shiftName: 'Manhã', active: true }).expect(201);
+    await post('/api/services', { weekday: 6, lineId: l, busId: b2, startTime: '12:00', endTime: '18:00', shiftName: 'Tarde', active: true }).expect(201);
+    const key = (e: Entry) => `${e.serviceId}|${e.driverId}|${e.conductorId}`;
+    const ids = (es: Entry[]) => new Set(es.flatMap((e) => [e.driverId, e.conductorId]));
+    const gen = async (sat: string) => {
+      const g = (await post('/api/schedules/generate', { saturday: sat }).expect(200)).body;
+      expect(g.unfilled).toEqual([]);
+      const s = (await post('/api/schedules', { saturday: sat, entries: g.entries }).expect(201)).body;
+      await post(`/api/schedules/${s.id}/confirm`, { version: s.version }).expect(200);
+      return g;
+    };
+    const a = await gen('2026-12-05');
+    const b = await gen('2026-12-12');
+    expect([...ids(b.entries)].some((x) => ids(a.entries).has(x))).toBe(false); // sábado não
+    const c = await gen('2026-12-19');
+    expect(c.basedOn).toBe('2026-12-05');
+    expect(c.entries.map(key).sort()).toEqual(a.entries.map(key).sort()); // sábado sim: igual ao de duas semanas antes
+  });
+});

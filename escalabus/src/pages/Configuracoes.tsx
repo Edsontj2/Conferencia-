@@ -369,7 +369,7 @@ function WorkSettings() {
       <p className="muted small"><b>Gerar automaticamente</b> parte da última escala gerada: cada pessoa fica no mesmo serviço do mesmo dia. Só muda quem teve alteração nas regras (folga, turno, ausência, sobra, inativação) e as vagas novas.</p>
       <label className="check" style={{ margin: '.4rem 0 .8rem' }}>
         <input type="checkbox" checked={f.weekendAlternation} onChange={(e) => set({ weekendAlternation: e.target.checked })} />
-        Alternância no fim de semana: quem trabalhou num sábado não trabalha no sábado seguinte (idem domingo). Desligada, o fim de semana repete o anterior.
+        Sábado sim, sábado não: quem trabalhou num sábado não trabalha no sábado seguinte (idem domingo), e o fim de semana repete o de duas semanas antes. Desligada, repete o fim de semana anterior.
       </label>
       <div className="form-grid two">
         <Field label="Jornada diária de referência (horas)" hint="Acima disso o sistema conta hora extra.">
