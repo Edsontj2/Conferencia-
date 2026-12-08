@@ -258,7 +258,7 @@ textarea { width: 100%; }
 .lg-in { position: relative; display: flex; align-items: center; min-height: 54px; border-radius: 16px;
   background: rgba(255,255,255,.7); border: 1px solid rgba(203,215,245,.9); box-shadow: inset 0 1px 2px rgba(37,72,170,.06), 0 4px 12px rgba(37,72,170,.05);
   transition: border-color .15s, box-shadow .15s, background .15s; }
-.lg-in:focus-within { background: #fff; border-color: #3b6cf6; box-shadow: 0 0 0 4px rgba(59,108,246,.14); }
+.lg-in:has(:focus-visible) { background: #fff; border-color: #3b6cf6; box-shadow: 0 0 0 4px rgba(59,108,246,.14); }
 .lg-ic { display: grid; place-items: center; width: 52px; height: 26px; color: #475569; border-right: 1.5px solid #cbd5e1; flex: none; }
 .lg-ic svg, .lg-eye svg, .lg-btn-ic svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .lg-in input { flex: 1; min-width: 0; width: auto; height: 52px; border: 0; border-radius: 0; box-shadow: none; background: transparent; padding: 0 .9rem; font: inherit; font-size: 1rem; color: #0f172a; }
@@ -762,3 +762,37 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 @media (min-width: 961px) { .sheet-backdrop { align-items: center; } .add-sheet { border-radius: 24px; } }
 .tb-add { background: linear-gradient(135deg, #6366f1, #3b82f6); color: #fff; border-color: transparent; }
 .tb-add:hover { color: #fff; filter: brightness(1.08); }
+
+/* ===== Barra lateral colada à esquerda + retração automática (computador) ===== */
+.sb-autotoggle { display: none; }
+@media (min-width: 961px) {
+  .sidebar { margin: 0; top: 0; height: 100vh; border-radius: 0 24px 24px 0; }
+  .topbar2 { padding-left: 1.75rem; }
+  .sb-autotoggle { display: flex; color: #8b95aa; font-size: .8rem !important; white-space: nowrap; gap: .6rem !important; }
+  .sb-autotoggle span { flex: 1; }
+  .sb-switch { width: 30px; height: 17px; border-radius: 99px; background: rgba(148, 163, 184, .35); position: relative; flex: none; transition: background .15s; }
+  .sb-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .sb-autotoggle.on .sb-switch { background: #6366f1; }
+  .sb-autotoggle.on .sb-switch::after { transform: translateX(13px); }
+  .sb-autotoggle.on svg { transform: rotate(180deg); }
+
+  /* modo recolhido: só ícones; abre por cima do conteúdo ao passar o mouse */
+  .sb-auto .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 78px; z-index: 50; transition: width .2s ease, box-shadow .2s ease; }
+  .sb-auto .main { margin-left: 78px; }
+  .sb-auto .sidebar:hover, .sb-auto .sidebar:has(:focus-visible) { width: 260px; box-shadow: 18px 0 40px rgba(17, 24, 39, .28); }
+  .sb-auto .sidebar .sb-link, .sb-auto .sidebar .sb-brand, .sb-auto .sidebar .sb-user-text, .sb-auto .sidebar .sb-footer { white-space: nowrap; }
+  .sb-auto .sidebar .sb-link { padding-inline: 1.05rem; }
+  .sb-auto .sidebar .sb-link span, .sb-auto .sidebar .logo-text, .sb-auto .sidebar .sb-user-text, .sb-auto .sidebar .sb-switch,
+  .sb-auto .sidebar .sb-footer .btn, .sb-auto .sidebar .sb-demo { transition: opacity .15s ease; }
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .sb-link span,
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .logo-text,
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .sb-user-text,
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .sb-switch,
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .sb-footer .btn,
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .sb-demo { opacity: 0; pointer-events: none; }
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .sb-user-text { height: 0; overflow: hidden; }
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .sb-footer .btn { height: 0; min-height: 0; padding: 0; margin: 0; border: 0; overflow: hidden; }
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .sb-profile { margin-inline: .6rem; padding-inline: 0; }
+  .sb-auto .sidebar:not(:hover):not(:has(:focus-visible)) .avatar-lg { width: 44px; height: 44px; font-size: .9rem; }
+  .avatar-lg { transition: width .2s ease, height .2s ease; }
+}
