@@ -186,13 +186,18 @@ export function registerAssistantRoutes(app: Express, db: Database, modeOf: (req
   });
 }
 
-/** Rotina agendada (Vercel Cron, segunda 06:00 de Brasília). Protegida por CRON_SECRET. */
+/** Rotina agendada (Vercel Cron, todo dia 06:00 de Brasília). Protegida por CRON_SECRET. */
 export function registerCronRoutes(app: Express, db: Database) {
   app.get('/api/cron/weekly', async (req, res) => {
     const secret = process.env.CRON_SECRET;
     if (!secret || req.get('authorization') !== `Bearer ${secret}`) { res.status(401).json({ error: 'Não autorizado.' }); return; }
     const today = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10); // horário de Brasília
-    const out = await db.tx('real', (q) => autoWeekly(q, mondayOf(today)));
+    // roda todo dia: mantém o banco do Supabase ativo (o plano gratuito pausa após 7 dias sem uso);
+    // a escala automática só é montada na segunda-feira
+    const out = await db.tx('real', async (q) => {
+      await q('SELECT COUNT(*) FROM people');
+      return weekdayOf(today) === 1 ? autoWeekly(q, mondayOf(today)) : { ok: true, keepalive: today };
+    });
     res.json(out);
   });
 }
