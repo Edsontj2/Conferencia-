@@ -6,6 +6,10 @@ import { Icon } from './Icons';
 import { Logo } from './Logo';
 import { NotificationBell } from './Notifications';
 import { fmtDateTime } from './ui';
+import { blankPerson, PersonForm } from '../pages/Pessoas';
+import { BusForm, LineForm } from '../pages/Linhas';
+import { blankService, ServiceForm } from '../pages/Servicos';
+import { OccurrenceForm } from '../pages/Ocorrencias';
 
 interface NavItem { to: string; label: string; icon: () => ReactNode; end?: boolean }
 const NAV: NavItem[] = [
@@ -29,14 +33,15 @@ const TABS: NavItem[] = [
   { to: '/pessoas', label: 'Pessoas', icon: Icon.people },
 ];
 
-const ADD = [
-  { to: '/pessoas?novo=motorista', label: 'Motorista', hint: 'Nova pessoa', icon: Icon.people, tone: 'blue' },
-  { to: '/pessoas?novo=cobrador', label: 'Cobrador(a)', hint: 'Nova pessoa', icon: Icon.people, tone: 'amber' },
-  { to: '/ocorrencias?novo=ausencia', label: 'Falta / ausência', hint: 'Não trabalha no dia', icon: Icon.alert, tone: 'pink' },
-  { to: '/ocorrencias?novo=sobra', label: 'Sobra', hint: 'Dobra um dia, folga outro', icon: Icon.swap, tone: 'violet' },
-  { to: '/linhas?novo=1', label: 'Linha', hint: 'Nova linha', icon: Icon.route, tone: 'green' },
-  { to: '/onibus?novo=1', label: 'Ônibus', hint: 'Novo carro', icon: Icon.bus, tone: 'cyan' },
-  { to: '/servicos?novo=1', label: 'Serviço', hint: 'Novo horário', icon: Icon.clock, tone: 'blue' },
+type AddKind = 'motorista' | 'cobrador' | 'ausencia' | 'sobra' | 'linha' | 'onibus' | 'servico';
+const ADD: { k: AddKind; label: string; hint: string; icon: () => ReactNode; tone: string }[] = [
+  { k: 'motorista', label: 'Motorista', hint: 'Nova pessoa', icon: Icon.people, tone: 'blue' },
+  { k: 'cobrador', label: 'Cobrador(a)', hint: 'Nova pessoa', icon: Icon.people, tone: 'amber' },
+  { k: 'ausencia', label: 'Falta / ausência', hint: 'Não trabalha no dia', icon: Icon.alert, tone: 'pink' },
+  { k: 'sobra', label: 'Sobra', hint: 'Dobra um dia, folga outro', icon: Icon.swap, tone: 'violet' },
+  { k: 'linha', label: 'Linha', hint: 'Nova linha', icon: Icon.route, tone: 'green' },
+  { k: 'onibus', label: 'Ônibus', hint: 'Novo carro', icon: Icon.bus, tone: 'cyan' },
+  { k: 'servico', label: 'Serviço', hint: 'Novo horário', icon: Icon.clock, tone: 'blue' },
 ];
 
 const SB_AUTO = 'escalabus-sidebar-auto';
@@ -45,15 +50,19 @@ const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Bom d
 const todayText = () => new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
 
 export function Layout() {
-  const { me, online, logout, catalogSavedAt } = useApp();
+  const { me, online, logout, catalogSavedAt, reloadCatalog } = useApp();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [add, setAdd] = useState(false);
+  const [more, setMore] = useState(false);
+  const [form, setForm] = useState<AddKind | null>(null);
+  const closeForm = () => setForm(null);
+  const saved = async () => { setForm(null); await reloadCatalog(); window.dispatchEvent(new Event('escalabus:changed')); };
   const [auto, setAuto] = useState(() => { try { return localStorage.getItem(SB_AUTO) === '1'; } catch { return false; } });
   const toggleAuto = () => setAuto((v) => { try { localStorage.setItem(SB_AUTO, v ? '0' : '1'); } catch { /* sem armazenamento */ } return !v; });
   const loc = useLocation();
   const nav = useNavigate();
-  useEffect(() => { setOpen(false); setAdd(false); }, [loc.pathname, loc.search]);
+  useEffect(() => { setOpen(false); setAdd(false); setMore(false); }, [loc.pathname, loc.search]);
   const initials = (me?.username ?? '?').slice(0, 2).toUpperCase();
   const name = me?.username ? me.username.charAt(0).toUpperCase() + me.username.slice(1) : '';
   const go = (e: FormEvent) => {
@@ -121,7 +130,6 @@ export function Layout() {
             <strong>Olá, {name} 👋</strong>
           </div>
           <NotificationBell className="mb-round" />
-          <button className="mb-round" onClick={() => setOpen(true)} aria-label="Abrir menu"><Icon.menu /></button>
         </header>
         {me?.mustChange && (
           <div className="notice notice-warn no-print" role="alert">
@@ -149,7 +157,7 @@ export function Layout() {
         {TABS.slice(2).map((n) => (
           <NavLink key={n.to} to={n.to} className={({ isActive }) => `tab ${isActive ? 'active' : ''}`}><n.icon /><span>{n.label}</span></NavLink>
         ))}
-        <button className={`tab ${open ? 'active' : ''}`} onClick={() => setOpen(true)}><Icon.grid /><span>Mais</span></button>
+        <button className={`tab ${more ? 'active' : ''}`} onClick={() => setMore(true)}><Icon.grid /><span>Mais</span></button>
       </nav>
       {add && (
         <div className="sheet-backdrop no-print" onClick={() => setAdd(false)}>
@@ -158,7 +166,7 @@ export function Layout() {
             <h3>Cadastrar</h3>
             <div className="add-grid">
               {ADD.map((a) => (
-                <button key={a.to} className={`add-item tone-${a.tone}`} disabled={!online} onClick={() => { setAdd(false); nav(a.to); }}>
+                <button key={a.k} className={`add-item tone-${a.tone}`} disabled={!online} onClick={() => { setAdd(false); setForm(a.k); }}>
                   <span className="stat-icon"><a.icon /></span>
                   <span><b>{a.label}</b><small>{a.hint}</small></span>
                 </button>
@@ -168,6 +176,30 @@ export function Layout() {
           </div>
         </div>
       )}
+      {more && (
+        <div className="sheet-backdrop no-print" onClick={() => setMore(false)}>
+          <div className="add-sheet" role="dialog" aria-label="Todas as páginas" onClick={(e) => e.stopPropagation()}>
+            <div className="add-grab" />
+            <div className="more-user">
+              <div className="avatar">{initials}</div>
+              <span><b>{name}</b><small>{me?.isAdmin ? 'Administrador' : 'Operador'}</small></span>
+            </div>
+            <div className="more-grid">
+              {NAV.map((n) => (
+                <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `more-item ${isActive ? 'active' : ''}`}><n.icon /><span>{n.label}</span></NavLink>
+              ))}
+              <a className="more-item" href="/manual/index.html" target="_blank" rel="noopener"><Icon.report /><span>Manual</span></a>
+            </div>
+            <InstallButton />
+            <button className="btn btn-block btn-danger-ghost" onClick={() => void logout()} disabled={!online}><Icon.logout /> Sair</button>
+          </div>
+        </div>
+      )}
+      {(form === 'motorista' || form === 'cobrador') && <PersonForm initial={{ ...blankPerson, role: form }} used={false} onClose={closeForm} onSaved={saved} />}
+      {(form === 'ausencia' || form === 'sobra') && <OccurrenceForm initialKind={form} onClose={closeForm} onSaved={saved} />}
+      {form === 'linha' && <LineForm initial={{ code: '', description: '', active: true }} onClose={closeForm} onSaved={saved} />}
+      {form === 'onibus' && <BusForm initial={{ fleetNumber: '', plate: '', active: true }} onClose={closeForm} onSaved={saved} />}
+      {form === 'servico' && <ServiceForm initial={blankService} onClose={closeForm} onSaved={saved} />}
     </div>
   );
 }

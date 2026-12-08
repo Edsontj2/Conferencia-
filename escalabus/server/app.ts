@@ -385,10 +385,10 @@ export function createApp(opts: AppOptions) {
   });
   app.put('/api/lines/:id/times', async (req, res) => {
     const id = idParam(req);
-    const t = parse(timesIn, req.body);
+    const t = parse(timesIn.extend({ source: z.enum(['manual', 'moovit']).optional() }), req.body);
     await data(req, async (q) => {
       if (!(await q('SELECT 1 FROM lines WHERE id = ?', [id])).length) throw new HttpError(404, 'Linha não encontrada.');
-      await writeTimes(q, id, t, 'manual');
+      await writeTimes(q, id, t, t.source ?? 'manual');
     });
     res.json({ ok: true });
   });

@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { ApiError, send } from '../api';
 import { useApp } from '../state';
 import { Icon } from '../components/Icons';
-import { useNovo } from '../components/useNovo';
 import { IconAction, PageHeader } from '../components/PageHeader';
 import { ActiveBadge, Empty, Field, Modal } from '../components/ui';
 import type { Person } from '../../shared/types';
@@ -10,8 +9,9 @@ import { ROLE_LABEL } from '../../shared/types';
 import { formatPhone, phoneProblem } from '../../shared/whatsapp';
 import { crossesMidnight } from '../../shared/time';
 
-type Form = Omit<Person, 'id'> & { id?: number };
-const blank: Form = { name: '', role: 'motorista', shiftName: '', availStart: '05:00', availEnd: '13:00', whatsapp: '', active: true, cargo: '', daysOff: [], quinzena: false, quinzenaUntil: null, prefAmServiceId: null, prefPmServiceId: null };
+export type PersonFormData = Omit<Person, 'id'> & { id?: number };
+type Form = PersonFormData;
+export const blankPerson: Form = { name: '', role: 'motorista', shiftName: '', availStart: '05:00', availEnd: '13:00', whatsapp: '', active: true, cargo: '', daysOff: [], quinzena: false, quinzenaUntil: null, prefAmServiceId: null, prefPmServiceId: null };
 const DOW = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const daysOffText = (d?: number[]) => (d?.length ? [...d].sort().map((x) => DOW[x]).join(', ') : '—');
 
@@ -21,7 +21,6 @@ export function PessoasPage() {
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('ativos');
   const [edit, setEdit] = useState<Form | null>(null);
-  useNovo((v) => setEdit({ ...blank, role: v === 'cobrador' ? 'cobrador' : 'motorista' }));
 
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -47,7 +46,7 @@ export function PessoasPage() {
   return (
     <div>
       <PageHeader title="Cadastro de Pessoas" subtitle="Motoristas e cobradores, turnos e contatos"
-        right={<button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ ...blank, role: role === 'cobrador' ? 'cobrador' : 'motorista' })}><Icon.plus /> Nova Pessoa</button>} />
+        right={<button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ ...blankPerson, role: role === 'cobrador' ? 'cobrador' : 'motorista' })}><Icon.plus /> Nova Pessoa</button>} />
       <div className="panel">
       <div className="u-tabs">
         {[['', 'Todos'], ['motorista', 'Motoristas'], ['cobrador', 'Cobradores']].map(([v, l]) => (
@@ -99,7 +98,7 @@ export function PessoasPage() {
   );
 }
 
-function PersonForm({ initial, used, onClose, onSaved }: { initial: Form; used: boolean; onClose: () => void; onSaved: () => void }) {
+export function PersonForm({ initial, used, onClose, onSaved }: { initial: Form; used: boolean; onClose: () => void; onSaved: () => void }) {
   const { toast, online, catalog } = useApp();
   const [f, setF] = useState<Form>(initial);
   const shifts = catalog?.settings.shifts ?? [];
