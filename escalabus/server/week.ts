@@ -7,8 +7,10 @@ import * as repo from './repo.js';
 import { addDays, isValidDate, weekdayOf } from '../shared/time.js';
 import { matchPerson } from '../shared/extras.js';
 import {
-  generateWeek, hoursByPerson, mondayOf, newWeekId, sortWeek, validateWeek, weekCanConfirm, weekSlots, type WeekContext,
+  generateWeek, hoursByPerson, mondayOf, newWeekId, prevKey, sortWeek, validateWeek, weekCanConfirm, weekSlots, type PreviousMap, type WeekContext,
 } from '../shared/week.js';
+import { occurrenceIndex } from './occurrences.js';
+import { mergeOff } from '../shared/occurrences.js';
 import type { Person, WeekEntry, WeekPin, WeekSchedule } from '../shared/types.js';
 
 const n = (v: unknown) => (v == null ? null : Number(v));
@@ -50,7 +52,10 @@ async function weekendWork(q: Q, monday: string) {
 
 export async function weekContext(q: Q, monday: string): Promise<WeekContext & { peopleList: Person[] }> {
   const peopleList = await repo.listPeople(q);
-  return { monday, people: new Map(peopleList.map((p) => [p.id, p])), settings: await repo.getSettings(q), weekendWork: await weekendWork(q, monday), peopleList };
+  return {
+    monday, people: new Map(peopleList.map((p) => [p.id, p])), settings: await repo.getSettings(q), weekendWork: await weekendWork(q, monday), peopleList,
+    occ: await occurrenceIndex(q, monday, addDays(monday, 6)),
+  };
 }
 
 /** Liga nomes digitados ao cadastro e completa os nomes a partir dos ids. */
@@ -61,7 +66,7 @@ export function resolveNames(entries: WeekEntry[], people: Person[]): WeekEntry[
     for (const [idK, nameK, role] of [['driverId', 'driverName', 'motorista'], ['conductorId', 'conductorName', 'cobrador']] as const) {
       const id = out[idK];
       const name = out[nameK];
-      if (id != null && pm.has(id) && (!name || pm.get(id)!.name === name)) { out[nameK] = pm.get(id)!.name; continue; }
+      if (id != null && pm.has(id) && (!name || pm.get(id)!.name.trim().toUpperCase() === name)) { out[nameK] = pm.get(id)!.name; continue; }
       if (!name) { out[idK] = null; continue; }
       out[idK] = matchPerson(name, people.filter((p) => p.active || p.id === id), role);
       if (out[idK] != null) out[nameK] = pm.get(out[idK]!)!.name;
@@ -70,21 +75,36 @@ export function resolveNames(entries: WeekEntry[], people: Person[]): WeekEntry[
   });
 }
 
-async function previousWeek(q: Q, monday: string) {
-  const prev = await openWeek(q, addDays(monday, -7));
-  const m = new Map<number, { driverId: number | null; conductorId: number | null }>();
-  for (const e of prev?.entries ?? []) {
-    if (e.serviceId == null || m.has(e.serviceId)) continue;
-    m.set(e.serviceId, { driverId: e.driverId, conductorId: e.conductorId });
+/** Última escala da semana gerada antes desta (qualquer status, exceto cancelada), para repetir onde nada mudou. */
+export async function previousWeek(q: Q, monday: string): Promise<{ monday: string | null; map: PreviousMap }> {
+  const [r] = await q<{ id: number; monday: string }>(
+    "SELECT id, monday FROM week_schedules WHERE monday < ? AND status <> 'cancelada' ORDER BY monday DESC, id DESC LIMIT 1", [monday]);
+  const map: PreviousMap = new Map();
+  if (!r) return { monday: null, map };
+  for (const e of (await loadWeek(q, Number(r.id)))?.entries ?? []) {
+    if (e.serviceId == null) continue;
+    const k = prevKey(e.date, e.serviceId);
+    if (!map.has(k)) map.set(k, { driverId: e.driverId, conductorId: e.conductorId });
   }
-  return m;
+  return { monday: String(r.monday), map };
+}
+
+/** Monta a semana com as regras: repete a anterior, aplica ocorrências (ausência/sobra), fixações e ausências pontuais. */
+export async function buildWeek(q: Q, monday: string, opts: { pins?: WeekPin[]; exclusions?: Map<number, Set<string>>; slots?: WeekEntry[]; keepAssigned?: boolean; seed?: number } = {}) {
+  const ctx = await weekContext(q, monday);
+  const slots = opts.slots ?? weekSlots(monday, await repo.listServices(q), await repo.listLines(q), await repo.listBuses(q));
+  const prev = opts.keepAssigned ? { monday: null, map: new Map() as PreviousMap } : await previousWeek(q, monday);
+  const occ = mergeOff(ctx.occ!, opts.exclusions);
+  const r = generateWeek({
+    monday, slots, people: ctx.peopleList, settings: ctx.settings, weekendWork: ctx.weekendWork,
+    previous: prev.map, pins: opts.pins, exclusions: occ.off, doubles: occ.double, keepAssigned: opts.keepAssigned, seed: opts.seed,
+  });
+  return { ...r, ctx, basedOn: prev.monday };
 }
 
 /** Gera a proposta da semana (não grava). */
 export async function proposeWeek(q: Q, monday: string, pins: WeekPin[] = [], seed?: number) {
-  const ctx = await weekContext(q, monday);
-  const slots = weekSlots(monday, await repo.listServices(q), await repo.listLines(q), await repo.listBuses(q));
-  const r = generateWeek({ monday, slots, people: ctx.peopleList, settings: ctx.settings, weekendWork: ctx.weekendWork, previous: await previousWeek(q, monday), pins, seed });
+  const { ctx, ...r } = await buildWeek(q, monday, { pins, seed });
   return { ...r, issues: validateWeek(r.entries, ctx) };
 }
 

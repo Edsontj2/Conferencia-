@@ -64,7 +64,13 @@ export interface GenerateInput {
   entries: Entry[];
   people: Person[];
   otherConfirmed: ConfirmedWork[];
-  settings: Pick<Settings, 'maxServicesPerDay' | 'allowBothDays' | 'allowOutsideShift'>;
+  settings: Pick<Settings, 'maxServicesPerDay' | 'allowBothDays' | 'allowOutsideShift' | 'weekendAlternation'>;
+  /** Mantém quem já está nas vagas (ex.: copiado da última escala) e só preenche as vazias. */
+  keepAssigned?: boolean;
+  /** Pessoa -> dias em que não pode trabalhar (ausência, sobra). */
+  exclusions?: Map<number, Set<string>>;
+  /** Pessoa -> dias em que dobra (sobra): pode fazer dois serviços e tem prioridade nas vagas do dia. */
+  doubles?: Map<number, Set<string>>;
   /** Participações confirmadas no histórico por pessoa (prioriza quem tem menos). */
   historyCounts: Record<number, number>;
   seed?: number;
@@ -104,7 +110,7 @@ export interface GenerateResult {
 export function generateSchedule(input: GenerateInput): GenerateResult {
   const random = rng(input.seed ?? Math.floor(Math.random() * 2 ** 31));
   const confirmedIdx = indexConfirmed(input.otherConfirmed);
-  const result = input.entries.map((e) => ({ ...e, driverId: null, driverName: '', conductorId: null, conductorName: '' } as Entry));
+  const result = input.entries.map((e) => (input.keepAssigned ? { ...e } : { ...e, driverId: null, driverName: '', conductorId: null, conductorName: '' } as Entry));
   const unfilled: Unfilled[] = [];
   let exhaustive = true;
   let nodes = 0;
@@ -117,7 +123,8 @@ export function generateSchedule(input: GenerateInput): GenerateResult {
     if (!r.exhaustive) exhaustive = false;
     r.assign.forEach((pid, i) => {
       if (pid == null) return;
-      const p = pool.find((x) => x.id === pid)!;
+      const p = pool.find((x) => x.id === pid);
+      if (!p) return; // mantido de fora do grupo (ex.: cadastro mudou): fica como está
       if (role === 'driver') { result[i].driverId = p.id; result[i].driverName = p.name; }
       else { result[i].conductorId = p.id; result[i].conductorName = p.name; }
     });
@@ -142,20 +149,23 @@ function solveRole(
 ) {
   const n = entries.length;
   const budget = input.nodeBudget ?? 200_000;
-  const maxDay = input.settings.maxServicesPerDay;
+  const baseMax = input.settings.maxServicesPerDay;
+  const dbl = (pi: number, date: string) => !!input.doubles?.get(pool[pi].id)?.has(date);
+  const maxDay = input.doubles?.size ? Math.max(baseMax, 2) : baseMax; // limite superior (emparelhamento)
   const iv = entries.map((e) => (entryTimesValid(e) ? entryInterval(e) : null));
+  const pre = entries.map((e) => (input.keepAssigned ? (role === 'driver' ? e.driverId : e.conductorId) : null));
 
   // Candidatos estáticos: função, ativo, disponibilidade e alternância semanal.
   const cands: number[][] = entries.map((e, i) => {
     if (!iv[i]) return [];
     const res: number[] = [];
     pool.forEach((p, pi) => {
+      if (input.exclusions?.get(p.id)?.has(e.date)) return;
       if (!candidateProblem(e, role, p, { settings: input.settings, confirmedIdx }, [])) res.push(pi);
     });
     return res;
   });
 
-  const assign: (number | null)[] = new Array(n).fill(undefined);
   const personSlots: number[][] = pool.map(() => []);
   const outsideCache = new Map<string, number>();
   const outside = (pi: number, i: number) => {
@@ -173,17 +183,27 @@ function solveRole(
       else if (!input.settings.allowBothDays) return false; // um dia por fim de semana
       if (overlaps(iv[i]!, iv[j]!)) return false;
     }
-    return sameDay < maxDay;
+    return sameDay < (dbl(pi, entries[i].date) ? Math.max(baseMax, 2) : baseMax);
   };
 
-  const upper = matchingUpperBound(entries, cands, maxDay);
+  // vagas já ocupadas (mantidas) entram como fixas
+  const remaining = new Set<number>();
+  const assign: (number | null)[] = new Array(n).fill(undefined);
+  let prefilled = 0;
+  for (let i = 0; i < n; i++) {
+    if (pre[i] == null) { remaining.add(i); continue; }
+    const pi = pool.findIndex((p) => p.id === pre[i]);
+    prefilled++;
+    assign[i] = pi >= 0 ? pi : null;
+    if (pi >= 0) { personSlots[pi].push(i); load[pi]++; }
+  }
+  const open = [...remaining];
+  const upper = prefilled + matchingUpperBound(open.map((i) => entries[i]), open.map((i) => cands[i]), maxDay);
   let best = -1;
   let bestAssign: (number | null)[] = new Array(n).fill(null);
   let nodes = 0;
   let stop = false;
   let aborted = false;
-
-  const remaining = new Set<number>(Array.from({ length: n }, (_, i) => i));
 
   const dfs = (filled: number) => {
     if (stop) return;
@@ -211,7 +231,10 @@ function solveRole(
 
     remaining.delete(pick);
     // Prioridade: quem está no próprio turno; depois quem tem menos participações; desempate aleatório.
-    pickOptions.sort((a, b) => outside(a, pick) - outside(b, pick) || load[a] - load[b] || rank.get(pool[a].id)! - rank.get(pool[b].id)!);
+    // Prioridade extra: quem tem sobra (dobra) no dia da vaga.
+    const day = entries[pick].date;
+    const sob = (pi: number) => (dbl(pi, day) ? 0 : 1);
+    pickOptions.sort((a, b) => sob(a) - sob(b) || outside(a, pick) - outside(b, pick) || load[a] - load[b] || rank.get(pool[a].id)! - rank.get(pool[b].id)!);
     for (const pi of pickOptions) {
       assign[pick] = pi;
       personSlots[pi].push(pick);
@@ -228,10 +251,10 @@ function solveRole(
     assign[pick] = undefined as unknown as null;
     remaining.add(pick);
   };
-  dfs(0);
+  dfs(prefilled);
 
   return {
-    assign: bestAssign.map((pi) => (pi == null ? null : pool[pi].id)),
+    assign: bestAssign.map((pi, i) => (pi == null ? (pre[i] ?? null) : pool[pi].id)),
     exhaustive: !aborted,
     nodes,
   };

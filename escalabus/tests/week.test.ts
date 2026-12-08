@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { generateWeek, hoursByPerson, mondayOf, sameLine, validateWeek, weekDates, weekSlots } from '../shared/week';
+import { generateWeek, hoursByPerson, mondayOf, prevKey, sameLine, validateWeek, weekDates, weekSlots, type PreviousMap } from '../shared/week';
+import { indexOccurrences } from '../shared/occurrences';
+import { addDays } from '../shared/time';
 import type { Bus, Line, Person, Service } from '../shared/types';
 
 const P = (id: number, role: Person['role'], x: Partial<Person> = {}): Person => ({
@@ -70,5 +72,79 @@ describe('escala semanal', () => {
     expect(validateWeek(r.entries, ctx).filter((i) => i.code === 'REGIME')).toEqual([]);
     const h = hoursByPerson(r.entries, 6).find((x) => x.personId === 1)!;
     expect(h).toMatchObject({ days: 5, minutes: 60 * 60, overtime: 30 * 60 });
+  });
+});
+
+describe('repetição da última escala, ausências e sobras', () => {
+  const people = [
+    P(1, 'motorista'), P(2, 'motorista'), P(3, 'motorista', { availStart: '10:00', availEnd: '00:00', shiftName: 'Tarde' }),
+    P(4, 'motorista', { availStart: '10:00', availEnd: '00:00', shiftName: 'Tarde' }), P(5, 'motorista'), P(6, 'motorista'),
+    P(11, 'cobrador'), P(12, 'cobrador'), P(13, 'cobrador', { availStart: '10:00', availEnd: '00:00' }), P(14, 'cobrador', { availStart: '10:00', availEnd: '00:00' }), P(15, 'cobrador'), P(16, 'cobrador'),
+  ];
+  const NEXT = addDays(MON, 7);
+  const toPrev = (entries: ReturnType<typeof generateWeek>['entries']): PreviousMap =>
+    new Map(entries.filter((e) => e.serviceId != null).map((e) => [prevKey(e.date, e.serviceId!), { driverId: e.driverId, conductorId: e.conductorId }]));
+  const first = generateWeek({ monday: MON, slots: weekSlots(MON, services, lines, buses), people, settings, weekendWork: new Map(), seed: 7 });
+  const sig = (es: { date: string; serviceId: number | null; driverId: number | null; conductorId: number | null }[]) =>
+    es.map((e) => `${new Date(`${e.date}T12:00:00Z`).getUTCDay()}|${e.serviceId}|${e.driverId}|${e.conductorId}`).sort();
+
+  it('sem mudança nas regras, gera exatamente a mesma escala (outra semente)', () => {
+    const r = generateWeek({ monday: NEXT, slots: weekSlots(NEXT, services, lines, buses), people, settings, weekendWork: new Map(), previous: toPrev(first.entries), seed: 999 });
+    expect(sig(r.entries)).toEqual(sig(first.entries));
+    expect(r.changed).toBe(0);
+    expect(r.kept).toBe(first.entries.reduce((t, e) => t + (e.driverId != null ? 1 : 0) + (e.conductorId != null ? 1 : 0), 0));
+  });
+
+  it('6x1: cada titular trabalha todos os dias úteis', () => {
+    const worked = new Map<number, Set<string>>();
+    for (const e of first.entries) for (const id of [e.driverId, e.conductorId]) if (id != null) { if (!worked.has(id)) worked.set(id, new Set()); worked.get(id)!.add(e.date); }
+    const full = [...worked.values()].filter((d) => d.size === 5).length;
+    expect(full).toBeGreaterThanOrEqual(8); // 4 serviços × 2 funções, mesma pessoa de segunda a sexta
+  });
+
+  it('mudança de regra (folga nova / ausência) muda só a pessoa afetada', () => {
+    const titular = first.entries.find((e) => e.serviceId === 1 && e.date === MON)!.driverId!;
+    const changedPeople = people.map((p) => (p.id === titular ? { ...p, daysOff: [3] } : p)); // passou a folgar na quarta
+    const r = generateWeek({ monday: NEXT, slots: weekSlots(NEXT, services, lines, buses), people: changedPeople, settings, weekendWork: new Map(), previous: toPrev(first.entries), seed: 5 });
+    const diff = sig(r.entries).filter((x) => !sig(first.entries).includes(x));
+    expect(diff).toHaveLength(1);
+    expect(diff[0].startsWith('3|1|')).toBe(true); // quarta, serviço 1
+    expect(r.entries.some((e) => e.driverId === titular && e.date === addDays(NEXT, 2))).toBe(false);
+  });
+
+  it('sobra: folga num dia, dobra em outro (dois serviços) e o validador cobra a dobra', () => {
+    const titular = first.entries.find((e) => e.serviceId === 1 && e.date === MON)!.driverId!;
+    const occ = indexOccurrences([{ id: 1, personId: titular, personName: '', kind: 'sobra', dateFrom: addDays(NEXT, 2), dateTo: addDays(NEXT, 2), doubleDate: NEXT, note: '' }], NEXT, addDays(NEXT, 6));
+    const r = generateWeek({ monday: NEXT, slots: weekSlots(NEXT, services, lines, buses), people, settings, weekendWork: new Map(), previous: toPrev(first.entries),
+      exclusions: occ.off, doubles: occ.double, seed: 5 });
+    const ctx = { monday: NEXT, people: new Map(people.map((p) => [p.id, p])), settings, weekendWork: new Map<number, Set<string>>(), occ };
+    expect(r.entries.some((e) => e.driverId === titular && e.date === addDays(NEXT, 2))).toBe(false); // folga da sobra
+    const issues = validateWeek(r.entries, ctx);
+    expect(issues.filter((i) => i.code === 'ABSENT')).toEqual([]);
+    // sem vaga livre na segunda o gerador não inventa serviço: o validador avisa que falta a dobra
+    const onDouble = r.entries.filter((e) => e.driverId === titular && e.date === NEXT).length;
+    if (onDouble < 2) expect(issues.some((i) => i.code === 'SOBRA')).toBe(true);
+    // dobrando manualmente num serviço que não sobrepõe, não há erro de limite
+    const other = r.entries.find((e) => e.date === NEXT && e.serviceId === 4)!;
+    const edited = r.entries.map((e) => (e === other ? { ...e, driverId: titular } : e));
+    const iss2 = validateWeek(edited, ctx);
+    expect(iss2.filter((i) => i.code === 'DAY_LIMIT' || i.code === 'SOBRA')).toEqual([]);
+    // escalar a pessoa no dia da folga da sobra é erro
+    const bad = edited.map((e) => (e.date === addDays(NEXT, 2) && e.serviceId === 1 ? { ...e, driverId: titular } : e));
+    expect(validateWeek(bad, ctx).some((i) => i.code === 'ABSENT' && i.severity === 'error')).toBe(true);
+  });
+
+  it('sobra com vaga livre no dia da dobra: a pessoa da sobra tem prioridade', () => {
+    const titular = first.entries.find((e) => e.serviceId === 1 && e.date === MON)!.driverId!;
+    // o titular do serviço 4 falta na segunda: a vaga dele vai para quem tem sobra
+    const t4 = first.entries.find((e) => e.serviceId === 4 && e.date === MON)!.driverId!;
+    const occ = indexOccurrences([
+      { id: 1, personId: titular, personName: '', kind: 'sobra', dateFrom: addDays(NEXT, 2), dateTo: addDays(NEXT, 2), doubleDate: NEXT, note: '' },
+      { id: 2, personId: t4, personName: '', kind: 'ausencia', dateFrom: NEXT, dateTo: NEXT, doubleDate: null, note: '' },
+    ], NEXT, addDays(NEXT, 6));
+    const tarde = people.map((p) => (p.id === titular ? { ...p, availStart: '04:00', availEnd: '00:00' } : p));
+    const r = generateWeek({ monday: NEXT, slots: weekSlots(NEXT, services, lines, buses), people: tarde, settings, weekendWork: new Map(), previous: toPrev(first.entries),
+      exclusions: occ.off, doubles: occ.double, seed: 5 });
+    expect(r.entries.filter((e) => e.driverId === titular && e.date === NEXT)).toHaveLength(2);
   });
 });

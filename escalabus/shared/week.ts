@@ -6,10 +6,12 @@
  *  - trabalhar na folga fixa → erro (aviso se a vaga foi fixada pelo usuário/assistente);
  *  - regime 6x1/5x2: dias trabalhados na semana (segunda a domingo, contando a escala de fim de semana) acima do limite → erro;
  *  - fora do turno da pessoa → aviso; jornada do dia acima da jornada de referência → aviso de hora extra;
- *  - vaga sem motorista/cobrador → pendência (impede confirmar).
+ *  - vaga sem motorista/cobrador → pendência (impede confirmar);
+ *  - ocorrências: escalado(a) no dia de ausência/sobra → erro; sobra sem a dobra → aviso;
+ *  - 6x1: quem está na semana trabalha todos os dias úteis (salvo folga fixa ou ocorrência) → aviso se faltar dia.
  */
 import { addDays, absInterval, dayLabel, fmtDate, fmtHours, fitsAvailability, isValidHM, overlaps, serviceMinutes, weekdayOf } from './time.js';
-import { serviceRunsOn, type AssignRole, type Issue, type Line, type Person, type Regime, type Service, type Settings, type WeekEntry, type WeekPin, type Bus } from './types.js';
+import { serviceRunsOn, type AssignRole, type Issue, type Line, type OccurrenceIndex, type Person, type Regime, type Service, type Settings, type WeekEntry, type WeekPin, type Bus } from './types.js';
 
 export const WEEK_ROLE: Record<AssignRole, string> = { driver: 'motorista', conductor: 'cobrador' };
 const roleNeeded = (r: AssignRole) => (r === 'driver' ? 'motorista' : 'cobrador');
@@ -37,7 +39,13 @@ export interface WeekContext {
   settings: Pick<Settings, 'maxServicesPerDay' | 'regime' | 'dailyHours'>;
   /** Dias trabalhados no sábado/domingo desta semana (escala de fim de semana confirmada ou em rascunho). */
   weekendWork: Map<number, Set<string>>;
+  /** Ausências e sobras cadastradas na semana. */
+  occ?: OccurrenceIndex;
 }
+
+/** Chave da escala anterior: mesmo dia da semana + mesmo serviço. */
+export const prevKey = (date: string, serviceId: number) => `${weekdayOf(date)}|${serviceId}`;
+export type PreviousMap = Map<string, { driverId: number | null; conductorId: number | null }>;
 
 const label = (d: string) => `${dayLabel(d).toLowerCase()} ${fmtDate(d).slice(0, 5)}`;
 
@@ -46,6 +54,7 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
   const dailyMin = (ctx.settings.dailyHours ?? 6) * 60;
   const limitDays = regimeDays(ctx.settings.regime);
   const perPerson = new Map<number, { e: WeekEntry; role: AssignRole }[]>();
+  const scheduledDates = new Set(entries.map((e) => e.date));
   for (const e of entries) {
     for (const role of ROLES) {
       const pid = idOf(e, role);
@@ -64,6 +73,10 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
       if (p.daysOff?.includes(wd)) {
         issues.push({ code: 'DAY_OFF', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} está na folga fixa (${label(e.date)}).` });
       }
+      if (ctx.occ?.off.get(pid)?.has(e.date)) {
+        const sobra = ctx.occ.double.has(pid) ? 'sobra/ausência' : 'ausência';
+        issues.push({ code: 'ABSENT', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} tem ${sobra} registrada em ${label(e.date)} e está escalado(a).` });
+      }
       if (isValidHM(e.startTime) && isValidHM(e.endTime) && !quinzenaOn(p, e.date)
         && !fitsAvailability(e.date, e.startTime, e.endTime, p.availStart, p.availEnd)) {
         issues.push({ code: 'OUTSIDE_SHIFT', severity: 'warning', entryId: e.id, role, message: `${p.name} (${p.shiftName}) fora do turno: ${label(e.date)} ${e.startTime}–${e.endTime}${e.pinned ? ' — fixado a pedido' : ''}.` });
@@ -75,9 +88,10 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
     if (!p) continue;
     const byDate = new Map<string, { e: WeekEntry; role: AssignRole }[]>();
     for (const x of list) { if (!byDate.has(x.e.date)) byDate.set(x.e.date, []); byDate.get(x.e.date)!.push(x); }
-    const maxDay = Math.max(ctx.settings.maxServicesPerDay, quinzenaOn(p, list[0].e.date) ? 2 : 1);
+    const dbl = ctx.occ?.double.get(pid);
     let extra = 0; let extraDays = 0; let total = 0;
     for (const [date, xs] of byDate) {
+      const maxDay = Math.max(ctx.settings.maxServicesPerDay, quinzenaOn(p, date) || dbl?.has(date) ? 2 : 1);
       if (xs.length > maxDay) {
         for (const x of xs) issues.push({ code: 'DAY_LIMIT', severity: 'error', entryId: x.e.id, role: x.role, message: `${p.name} tem ${xs.length} serviços em ${label(date)} (máximo ${maxDay}).` });
       }
@@ -102,6 +116,22 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
     const days = new Set([...byDate.keys(), ...(ctx.weekendWork.get(pid) ?? [])]);
     if (days.size > limitDays) {
       issues.push({ code: 'REGIME', severity: 'error', entryId: list[0].e.id, role: list[0].role, message: `${p.name} trabalha ${days.size} dias nesta semana; o regime ${ctx.settings.regime ?? '6x1'} permite ${limitDays}.` });
+    }
+    // sobra: no dia da dobra a pessoa faz dois serviços
+    for (const d of dbl ?? []) {
+      if (!weekDates(ctx.monday).includes(d)) continue;
+      if ((byDate.get(d)?.length ?? 0) < 2) {
+        issues.push({ code: 'SOBRA', severity: 'warning', entryId: list[0].e.id, role: list[0].role, message: `${p.name} tem sobra: deve dobrar em ${label(d)} (está com ${byDate.get(d)?.length ?? 0} serviço).` });
+      }
+    }
+    // 6x1: quem está na semana trabalha todos os dias úteis, salvo folga fixa ou ocorrência
+    if ((ctx.settings.regime ?? '6x1') === '6x1' && days.size < limitDays) {
+      const missing = weekDates(ctx.monday).filter((d) => scheduledDates.has(d) && !byDate.has(d)
+        && !p.daysOff?.includes(weekdayOf(d)) && !ctx.occ?.off.get(pid)?.has(d));
+      if (missing.length) {
+        issues.push({ code: 'MISSING_DAY', severity: 'warning', entryId: list[0].e.id, role: list[0].role,
+          message: `${p.name} sem serviço em ${missing.map((d) => dayLabel(d).slice(0, 3).toLowerCase()).join(', ')} (6x1: trabalha todos os dias, salvo folga ou ocorrência).` });
+      }
     }
   }
   return issues;
@@ -149,8 +179,13 @@ export interface WeekGenInput {
   people: Person[];
   settings: Pick<Settings, 'maxServicesPerDay' | 'regime' | 'dailyHours'>;
   weekendWork: Map<number, Set<string>>;
-  /** Titulares da semana anterior por serviço (continuidade: a mesma pessoa no mesmo serviço). */
-  previous?: Map<number, { driverId: number | null; conductorId: number | null }>;
+  /**
+   * Última escala gerada (chave `prevKey`: dia da semana + serviço). Quem continua podendo
+   * (mesma função, ativo, no turno, sem folga/ocorrência) fica exatamente onde estava.
+   */
+  previous?: PreviousMap;
+  /** Sobras: pessoa -> dias em que dobra (pode fazer dois serviços). */
+  doubles?: Map<number, Set<string>>;
   pins?: WeekPin[];
   /** Ausências pontuais (férias, atestado, pedido): pessoa -> datas em que não pode ser escalada. */
   exclusions?: Map<number, Set<string>>;
@@ -158,7 +193,7 @@ export interface WeekGenInput {
   keepAssigned?: boolean;
   seed?: number;
 }
-export interface WeekGenResult { entries: WeekEntry[]; unfilled: number; pinsApplied: number; pinProblems: string[] }
+export interface WeekGenResult { entries: WeekEntry[]; unfilled: number; pinsApplied: number; pinProblems: string[]; kept: number; changed: number }
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -169,8 +204,9 @@ function rng(seed: number) {
  * Monta a semana:
  *  1. fixações pedidas (usuário/assistente) — valem mesmo fora do turno;
  *  2. quinzena — a pessoa faz manhã + tarde nos serviços preferenciais, segunda a sexta;
- *  3. titulares — cada serviço recebe a mesma pessoa a semana toda (preferindo quem já estava nele);
- *  4. folguistas — vagas restantes (folgas dos titulares) com quem tem menos horas na semana.
+ *  3. repete a última escala — cada um no mesmo serviço do mesmo dia, se as regras dele não mudaram;
+ *  4. titulares — serviço ainda vazio recebe a mesma pessoa a semana toda;
+ *  5. folguistas — vagas restantes (folgas, ausências) com quem tem sobra no dia e depois quem tem menos horas.
  */
 export function generateWeek(input: WeekGenInput): WeekGenResult {
   const rand = rng(input.seed ?? Date.now());
@@ -179,6 +215,7 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
   const limitDays = regimeDays(input.settings.regime);
   const entries: WeekEntry[] = input.slots.map((e) => (input.keepAssigned ? { ...e } : { ...e, driverId: null, driverName: '', conductorId: null, conductorName: '', pinned: false }));
   const excluded = (pid: number, date: string) => !!input.exclusions?.get(pid)?.has(date);
+  const doubles = (pid: number, date: string) => !!input.doubles?.get(pid)?.has(date);
   const pinProblems: string[] = [];
   let pinsApplied = 0;
 
@@ -224,8 +261,8 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
     if (p.role !== roleNeeded(role)) return false;
     if (p.daysOff?.includes(weekdayOf(e.date)) || excluded(p.id, e.date)) return false;
     const today = busy.get(p.id)?.get(e.date) ?? [];
-    // no automático: 1 serviço por dia (jornada normal); quinzena = manhã + tarde
-    if (today.length >= (quinzenaOn(p, e.date) ? 2 : 1)) return false;
+    // no automático: 1 serviço por dia (jornada normal); quinzena ou sobra = dois serviços
+    if (today.length >= (quinzenaOn(p, e.date) || doubles(p.id, e.date) ? 2 : 1)) return false;
     if (!today.length && daysOf(p.id).size >= limitDays && !daysOf(p.id).has(e.date)) return false;
     if (isValidHM(e.startTime) && isValidHM(e.endTime)) {
       const iv = absInterval(e.date, e.startTime, e.endTime);
@@ -278,7 +315,38 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
     }
   }
 
-  // 3. titulares por serviço (mesma pessoa de segunda a sexta)
+  // 3. repete a última escala onde nada mudou
+  let kept = 0; let changed = 0;
+  if (input.previous?.size) {
+    for (const e of sortWeek(entries)) {
+      if (e.serviceId == null) continue;
+      const prev = input.previous.get(prevKey(e.date, e.serviceId));
+      if (!prev) continue;
+      for (const role of ROLES) {
+        const pid = role === 'driver' ? prev.driverId : prev.conductorId;
+        if (pid == null || !free(e, role)) continue;
+        const p = pm.get(pid);
+        if (p?.active && canTake(p, e, role, true)) { assign(e, role, p); kept++; } else changed++;
+      }
+    }
+  }
+
+  // 3b. sobras: no dia da dobra a pessoa pega uma vaga livre (no turno; se não houver, fora do turno)
+  for (const [pid, ds] of input.doubles ?? []) {
+    const p = pm.get(pid);
+    if (!p?.active) continue;
+    const role: AssignRole = p.role === 'motorista' ? 'driver' : 'conductor';
+    for (const d of ds) {
+      const day = sortWeek(entries.filter((e) => e.date === d && free(e, role)));
+      while ((busy.get(pid)?.get(d)?.length ?? 0) < 2) {
+        const e = day.find((x) => free(x, role) && canTake(p, x, role, true)) ?? day.find((x) => free(x, role) && canTake(p, x, role, false));
+        if (!e) break;
+        assign(e, role, p);
+      }
+    }
+  }
+
+  // 4. titulares por serviço (mesma pessoa de segunda a sexta)
   const byService = new Map<number, WeekEntry[]>();
   for (const e of entries) if (e.serviceId != null) { if (!byService.has(e.serviceId)) byService.set(e.serviceId, []); byService.get(e.serviceId)!.push(e); }
   // serviços com menos candidatos primeiro (mais difíceis)
@@ -287,11 +355,12 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
     for (const { sid, es } of svcOrder) {
       const open = es.filter((e) => free(e, role));
       if (!open.length) continue;
-      const prevId = role === 'driver' ? input.previous?.get(sid)?.driverId : input.previous?.get(sid)?.conductorId;
+      // quem já fazia este serviço nos outros dias da semana continua nele
+      const holders = new Set(es.map((e) => idOf(e, role)).filter((x): x is number => x != null));
       const score = (p: Person) => {
         const ok = open.filter((e) => canTake(p, e, role, true)).length;
         if (!ok) return -1;
-        return ok * 100 + (p.id === prevId ? 1000 : 0) - minutesOf(p.id) / 60 + rand();
+        return ok * 100 + (holders.has(p.id) ? 1000 : 0) - minutesOf(p.id) / 60 + rand();
       };
       let best: Person | null = null; let bestScore = 0;
       for (const p of people) {
@@ -303,18 +372,18 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
     }
   }
 
-  // 4. folguistas: vagas restantes com quem tem menos horas (no turno; se faltar, fora do turno)
+  // 5. folguistas: vagas restantes — primeiro quem tem sobra (dobra) no dia, depois quem tem menos horas
   let unfilled = 0;
   for (const e of sortWeek(entries)) {
     for (const role of ROLES) {
       if (!free(e, role)) continue;
       const pick = (strict: boolean) => people.filter((p) => canTake(p, e, role, strict))
-        .map((p) => ({ p, k: minutesOf(p.id) + rand() * 30 })).sort((a, b) => a.k - b.k)[0]?.p;
+        .map((p) => ({ p, k: (doubles(p.id, e.date) ? -1e6 : 0) + minutesOf(p.id) + rand() * 30 })).sort((a, b) => a.k - b.k)[0]?.p;
       const p = pick(true) ?? pick(false);
       if (p) assign(e, role, p); else unfilled++;
     }
   }
-  return { entries: sortWeek(entries), unfilled, pinsApplied, pinProblems };
+  return { entries: sortWeek(entries), unfilled, pinsApplied, pinProblems, kept, changed };
 }
 
 /** Compara códigos de linha tolerando ".6" × "0.6" × "141.6" (o final da linha). */

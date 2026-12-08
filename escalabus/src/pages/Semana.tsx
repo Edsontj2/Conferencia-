@@ -116,9 +116,10 @@ export function SemanaPage() {
   const generate = () => {
     if (entries.length && !confirm('Gerar de novo substitui a escala da tela (as alterações não salvas serão perdidas). Continuar?')) return;
     void run('Montando a escala…', async () => {
-      const r = await send<{ entries: WeekEntry[]; issues: Issue[]; unfilled: number }>('POST', '/api/week/generate', { monday, seed: Date.now() % 2147483647 });
+      const r = await send<{ entries: WeekEntry[]; issues: Issue[]; unfilled: number; basedOn: string | null; kept: number; changed: number }>('POST', '/api/week/generate', { monday, seed: Date.now() % 2147483647 });
       setEntries(r.entries); setIssues(r.issues); setDirty(true); setRev((x) => x + 1);
-      toast(r.unfilled ? `Escala montada. ${r.unfilled} vaga(s) sem gente disponível.` : 'Escala montada com todas as vagas preenchidas. Revise e salve.');
+      const base = r.basedOn ? `Partiu da semana de ${fmtDate(r.basedOn)}: ${r.kept} vaga(s) repetidas${r.changed ? `, ${r.changed} mudaram por regra (folga, ausência, sobra, turno)` : ''}. ` : '';
+      toast(base + (r.unfilled ? `${r.unfilled} vaga(s) sem gente disponível.` : 'Todas as vagas preenchidas. Revise e salve.'));
     });
   };
   const confirmWeek = () => run('Confirmando…', async () => {

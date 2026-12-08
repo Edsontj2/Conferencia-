@@ -9,11 +9,15 @@ let db: Database;
 let agent: ReturnType<typeof request.agent>;
 const H = { 'X-Requested-With': 'EscalaBus' };
 
+/** Estes testes cobrem a regra de alternância do fim de semana (desligada por padrão desde a repetição da escala). */
+const alternationOn = (d: Database) => d.tx('real', (q) => q("INSERT INTO settings (key, value) VALUES ('weekendAlternation', 'true') ON CONFLICT (key) DO UPDATE SET value = excluded.value"));
+
 /** Postgres embutido (PGlite) em memória: mesmo SQL do Supabase. */
 async function setup() {
   db = await openDatabase();
   const opts = { db, secureCookies: false, seedRealData: false, initialAdmin: { username: 'admin', password: 'senha-segura-123' } };
   await prepareDatabase(opts);
+  await alternationOn(db);
   const app = createApp(opts);
   agent = request.agent(app);
   await agent.post('/api/auth/login').set(H).send({ username: 'admin', password: 'senha-segura-123' }).expect(200);
@@ -233,6 +237,7 @@ describe('dados reais importados da escala em papel', () => {
     const opts = { db: d, secureCookies: false, seedRealData: true, initialAdmin: { username: 'admin', password: 'senha-segura-123' } };
     await prepareDatabase(opts);
     await prepareDatabase(opts); // idempotente: não duplica
+    await alternationOn(d);
     const a = request.agent(createApp(opts));
     await a.post('/api/auth/login').set(H).send({ username: 'admin', password: 'senha-segura-123' }).expect(200);
     const cat = (await a.get('/api/catalog')).body;
@@ -485,4 +490,81 @@ describe('escala semanal', () => {
     expect((await adm.get(`/api/week/${MON}`).expect(200)).body.schedule.entries.length).toBe(copied * 5);
     await d.close();
   }, 60000);
+});
+
+describe('repetição da escala e faltas/sobras (alternância desligada)', () => {
+  beforeEach(async () => {
+    await setup();
+    await db.tx('real', (q) => q("UPDATE settings SET value = 'false' WHERE key = 'weekendAlternation'"));
+  });
+  afterEach(async () => { await db.close(); });
+
+  it('fim de semana repete o anterior; ausência e sobra mudam só a pessoa afetada', async () => {
+    const ids: Record<string, number> = {};
+    for (const k of ['m1', 'm2', 'm3', 'c1', 'c2', 'c3']) {
+      ids[k] = (await post('/api/people', { name: `Pessoa ${k}`, role: k[0] === 'm' ? 'motorista' : 'cobrador', shiftName: 'Geral', availStart: '00:00', availEnd: '00:00', whatsapp: null, active: true }).expect(201)).body.id;
+    }
+    const l = (await post('/api/lines', { code: '0.783', description: null, active: true }).expect(201)).body.id;
+    const b = [];
+    for (const f of ['1', '2', '3']) b.push((await post('/api/buses', { fleetNumber: f, plate: '', active: true }).expect(201)).body.id);
+    await post('/api/services', { weekday: 6, lineId: l, busId: b[0], startTime: '05:00', endTime: '11:00', shiftName: 'Manhã', active: true }).expect(201);
+    await post('/api/services', { weekday: 6, lineId: l, busId: b[1], startTime: '12:00', endTime: '18:00', shiftName: 'Tarde', active: true }).expect(201);
+    await post('/api/services', { weekday: 0, lineId: l, busId: b[2], startTime: '06:00', endTime: '12:00', shiftName: 'Manhã', active: true }).expect(201);
+    await agent.put('/api/settings').set(H).send({ companyName: 'X', maxServicesPerDay: 2, allowBothDays: false, allowOutsideShift: true }).expect(200);
+
+    const g1 = (await post('/api/schedules/generate', { saturday: '2026-12-05' }).expect(200)).body;
+    expect(g1.unfilled).toEqual([]);
+    expect(g1.basedOn).toBeNull();
+    await post('/api/schedules', { saturday: '2026-12-05', entries: g1.entries }).expect(201);
+    const key = (e: Entry) => `${e.serviceId}|${e.driverId}|${e.conductorId}`;
+
+    // sem mudança: o sábado seguinte é igual (a alternância está desligada)
+    const g2 = (await post('/api/schedules/generate', { saturday: '2026-12-12' }).expect(200)).body;
+    expect(g2.basedOn).toBe('2026-12-05');
+    expect(g2.entries.map(key).sort()).toEqual(g1.entries.map(key).sort());
+    expect(g2.changed).toBe(0);
+
+    // sobra: quem trabalha no domingo dobra no sábado e folga no domingo
+    const sunday = g1.entries.find((e: Entry) => e.date === '2026-12-06');
+    const who = sunday.driverId as number;
+    await post('/api/occurrences', { personId: who, kind: 'sobra', dateFrom: '2026-12-13', doubleDate: '2026-12-12' }).expect(201);
+    await post('/api/occurrences', { personId: who, kind: 'sobra', dateFrom: '2026-12-13', doubleDate: '2026-12-13' }).expect(400);
+    const occ = (await agent.get('/api/occurrences?from=2026-12-07&to=2026-12-13')).body;
+    expect(occ).toHaveLength(1);
+    expect(occ[0]).toMatchObject({ kind: 'sobra', dateFrom: '2026-12-13', doubleDate: '2026-12-12' });
+
+    const g3 = (await post('/api/schedules/generate', { saturday: '2026-12-12' }).expect(200)).body;
+    expect(g3.changed).toBe(1);
+    expect(g3.entries.some((e: Entry) => e.date === '2026-12-13' && e.driverId === who)).toBe(false);
+    // as outras vagas continuam iguais
+    const same = g3.entries.filter((e: Entry) => e.date === '2026-12-12').map(key).filter((k: string) => g1.entries.map(key).includes(k));
+    expect(same.length).toBeGreaterThanOrEqual(1);
+    const wk = (await agent.get('/api/weekend/2026-12-12')).body;
+    expect(wk.context.occurrences).toHaveLength(1);
+
+    await agent.delete(`/api/occurrences/${occ[0].id}`).set(H).expect(200);
+    expect((await agent.get('/api/occurrences?from=2026-12-07&to=2026-12-13')).body).toEqual([]);
+  });
+
+  it('semana repete a anterior e ausência registrada tira só a pessoa do dia', async () => {
+    const ids: Record<string, number> = {};
+    for (const k of ['m1', 'm2', 'm3', 'c1', 'c2', 'c3']) {
+      ids[k] = (await post('/api/people', { name: `Pessoa ${k}`, role: k[0] === 'm' ? 'motorista' : 'cobrador', shiftName: 'Geral', availStart: '00:00', availEnd: '00:00', whatsapp: null, active: true }).expect(201)).body.id;
+    }
+    const l = (await post('/api/lines', { code: '0.783', description: null, active: true }).expect(201)).body.id;
+    await post('/api/services', { weekday: 8, lineId: l, busId: null, startTime: '05:00', endTime: '11:00', shiftName: 'Manhã', active: true }).expect(201);
+    await post('/api/services', { weekday: 8, lineId: l, busId: null, startTime: '12:00', endTime: '18:00', shiftName: 'Tarde', active: true }).expect(201);
+    const g1 = (await post('/api/week/generate', { monday: '2026-12-07' }).expect(200)).body;
+    await post('/api/week', { monday: '2026-12-07', entries: g1.entries }).expect(201);
+    const sig = (es: { date: string; serviceId: number; driverId: number; conductorId: number }[]) => es.map((e) => `${new Date(`${e.date}T12:00:00Z`).getUTCDay()}|${e.serviceId}|${e.driverId}|${e.conductorId}`).sort();
+    const g2 = (await post('/api/week/generate', { monday: '2026-12-14' }).expect(200)).body;
+    expect(g2.basedOn).toBe('2026-12-07');
+    expect(sig(g2.entries)).toEqual(sig(g1.entries));
+    const who = g1.entries[0].driverId;
+    await post('/api/occurrences', { personId: who, kind: 'ausencia', dateFrom: '2026-12-16', dateTo: '2026-12-16' }).expect(201);
+    const g3 = (await post('/api/week/generate', { monday: '2026-12-14' }).expect(200)).body;
+    expect(g3.entries.some((e: { date: string; driverId: number }) => e.date === '2026-12-16' && e.driverId === who)).toBe(false);
+    const diff = sig(g3.entries).filter((x) => !sig(g1.entries).includes(x));
+    expect(diff).toHaveLength(1);
+  });
 });

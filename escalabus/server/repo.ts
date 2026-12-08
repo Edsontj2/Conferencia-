@@ -41,7 +41,7 @@ export const listRecipients = async (q: Q) => (await q('SELECT * FROM recipients
 export const DEFAULT_SHIFTS: ShiftDef[] = [{ name: 'Manhã', start: '05:00', end: '18:00' }, { name: 'Tarde', start: '10:00', end: '00:00' }];
 export const DEFAULT_SETTINGS: Settings = {
   companyName: 'Minha Empresa de Ônibus', maxServicesPerDay: 1, allowBothDays: false, allowOutsideShift: true,
-  regime: '6x1', dailyHours: 6, shifts: DEFAULT_SHIFTS, aiModel: 'gpt-5.4-mini', aiRules: '', autoWeekly: false,
+  regime: '6x1', dailyHours: 6, shifts: DEFAULT_SHIFTS, aiModel: 'gpt-5.4-mini', aiRules: '', autoWeekly: false, weekendAlternation: false,
 };
 
 export async function getSettings(q: Q): Promise<Settings> {
@@ -58,6 +58,7 @@ export async function getSettings(q: Q): Promise<Settings> {
     if (r.key === 'aiModel' && r.value) s.aiModel = r.value;
     if (r.key === 'aiRules') s.aiRules = r.value;
     if (r.key === 'autoWeekly') s.autoWeekly = r.value === 'true';
+    if (r.key === 'weekendAlternation') s.weekendAlternation = r.value === 'true';
   }
   return s;
 }
@@ -74,6 +75,7 @@ export async function saveSettings(q: Q, s: Settings) {
   if (s.aiModel != null) await q(sql, ['aiModel', s.aiModel]);
   if (s.aiRules != null) await q(sql, ['aiRules', s.aiRules]);
   if (s.autoWeekly != null) await q(sql, ['autoWeekly', s.autoWeekly ? 'true' : 'false']);
+  if (s.weekendAlternation != null) await q(sql, ['weekendAlternation', s.weekendAlternation ? 'true' : 'false']);
 }
 
 /** Quantas vezes o id aparece em escalas (qualquer status) – usado para impedir exclusão que prejudique o histórico. */

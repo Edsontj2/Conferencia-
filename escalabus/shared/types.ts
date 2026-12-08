@@ -82,7 +82,29 @@ export interface Settings {
   aiRules?: string;
   /** Gera automaticamente a escala da semana toda segunda-feira. */
   autoWeekly?: boolean;
+  /**
+   * Alternância no fim de semana: quem trabalhou num sábado não trabalha no sábado seguinte (idem domingo).
+   * Desligada = a escala repete a anterior quando nada muda.
+   */
+  weekendAlternation?: boolean;
 }
+
+/** Ocorrência de uma pessoa: ausência (falta, atestado, férias) ou sobra (não trabalha num dia e dobra em outro). */
+export type OccurrenceKind = 'ausencia' | 'sobra';
+export interface Occurrence {
+  id: number;
+  personId: number;
+  personName: string;
+  kind: OccurrenceKind;
+  /** Primeiro e último dia sem trabalhar (na sobra, o dia da folga). */
+  dateFrom: string;
+  dateTo: string;
+  /** Sobra: dia em que a pessoa dobra (faz dois serviços). */
+  doubleDate: string | null;
+  note: string;
+}
+/** Ocorrências indexadas: quem não trabalha em que dia e quem dobra em que dia. */
+export interface OccurrenceIndex { off: Map<number, Set<string>>; double: Map<number, Set<string>> }
 
 /**
  * Um registro da escala (uma vaga = um serviço com motorista e cobrador).
