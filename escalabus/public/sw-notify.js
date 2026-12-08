@@ -1,4 +1,11 @@
-/* Ao tocar num alerta do EscalaBus, abre (ou foca) o painel na página do aviso. */
+/* Push do EscalaBus: mostra o aviso (mesmo com o app fechado) e, ao tocar, abre a página do aviso. */
+self.addEventListener('push', (event) => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch { d = { body: event.data ? event.data.text() : '' }; }
+  event.waitUntil(self.registration.showNotification(d.title || 'EscalaBus', {
+    body: d.body || '', tag: d.tag || 'escalabus', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', data: { url: d.url || '/' },
+  }));
+});
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin).href;

@@ -45,7 +45,7 @@ export async function buildNotices(q: Q, today: string): Promise<Notice[]> {
 }
 
 /** Acessos do app da equipe (só no banco real). */
-async function employeeNotices(q: Q, today: string): Promise<Notice[]> {
+export async function employeeNotices(q: Q, today: string): Promise<Notice[]> {
   const out: Notice[] = [];
   const unl = await q<{ id: number }>('SELECT id FROM employee_accounts WHERE person_id IS NULL ORDER BY id');
   if (unl.length) out.push({ id: `emp-sem-vinculo-${unl.map((r) => r.id).join('.')}`, level: 'warn', title: `${unl.length} funcionário(s) sem vínculo`, text: 'Vincule o acesso ao nome na escala em Configurações → Acessos da equipe.', to: '/configuracoes' });

@@ -11,6 +11,7 @@ import { addDays, dayLabel, fmtDate, isValidDate, isValidHM, todayLocal, weekday
 import { mondayOf, validateWeek, weekDates, quinzenaOn } from '../shared/week.js';
 import { addOccurrence } from './occurrences.js';
 import { SERVICE_DAY_LABEL, type Person, type WeekPin } from '../shared/types.js';
+import { sendPendingPush } from './push.js';
 
 /**
  * Assistente de escalas (OpenAI). Recebe pedidos em português ("monte a escala desta semana;
@@ -215,6 +216,8 @@ export function registerCronRoutes(app: Express, db: Database) {
       await q('SELECT COUNT(*) FROM people');
       return weekdayOf(today) === 1 ? autoWeekly(q, mondayOf(today)) : { ok: true, keepalive: today };
     });
-    res.json(out);
+    // avisos do dia por push (com o app fechado)
+    const push = await sendPendingPush(db).catch((e) => ({ error: (e as Error).message }));
+    res.json({ ...out, push });
   });
 }

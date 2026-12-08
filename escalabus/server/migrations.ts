@@ -164,4 +164,26 @@ CREATE TABLE occurrences (
 CREATE INDEX occurrences_dates ON occurrences(date_from, date_to);
 `,
   },
+  {
+    name: '007_auth_push', scope: 'auth', sql: `
+-- Notificações push (Web Push) para os administradores, inclusive com o app fechado.
+CREATE TABLE push_keys (
+  id integer PRIMARY KEY CHECK (id = 1),
+  public_key text NOT NULL,
+  private_key text NOT NULL
+);
+CREATE TABLE push_subscriptions (
+  endpoint text PRIMARY KEY,
+  p256dh text NOT NULL,
+  auth text NOT NULL,
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at text NOT NULL
+);
+-- avisos já enviados (cada aviso vai uma vez só)
+CREATE TABLE push_sent (
+  id text PRIMARY KEY,
+  sent_at text NOT NULL
+);
+`,
+  },
 ];

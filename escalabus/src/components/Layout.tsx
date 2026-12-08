@@ -129,7 +129,7 @@ export function Layout() {
             <span>{greeting()}</span>
             <strong>Olá, {name} 👋</strong>
           </div>
-          <NotificationBell className="mb-round" />
+          <NotificationBell className="mb-round" primary />
         </header>
         {me?.mustChange && (
           <div className="notice notice-warn no-print" role="alert">

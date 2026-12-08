@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { get } from '../api';
+import { get, send } from '../api';
 import { useApp } from '../state';
 import { Icon } from './Icons';
 import { todayLocal } from '../../shared/time';
@@ -11,9 +11,26 @@ const SEEN_KEY = 'escalabus-notices-seen';
 const readSeen = (): string[] => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) ?? '[]') as string[]; } catch { return []; } };
 const writeSeen = (ids: string[]) => { try { localStorage.setItem(SEEN_KEY, JSON.stringify(ids.slice(-300))); } catch { /* sem armazenamento */ } };
 const canNotify = () => typeof Notification !== 'undefined';
+const canPush = () => canNotify() && 'serviceWorker' in navigator && 'PushManager' in window;
+const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+const b64ToBytes = (b64: string) => {
+  const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+};
+/** Assina o push deste aparelho e registra no servidor. */
+async function subscribePush(): Promise<void> {
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    const { publicKey } = await get<{ publicKey: string }>('/api/push/key');
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+  }
+  const j = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
+  await send('POST', '/api/push/subscribe', { endpoint: j.endpoint, keys: j.keys });
+}
 
 /** Sino com a central de avisos (escalas pendentes, vagas, faltas e sobras, acessos da equipe). */
-export function NotificationBell({ className }: { className: string }) {
+export function NotificationBell({ className, primary = false }: { className: string; primary?: boolean }) {
   const { me, online } = useApp();
   const loc = useLocation();
   const [list, setList] = useState<Notice[]>([]);
@@ -21,7 +38,8 @@ export function NotificationBell({ className }: { className: string }) {
   const [open, setOpen] = useState(false);
   const [perm, setPerm] = useState(canNotify() ? Notification.permission : 'denied');
   const box = useRef<HTMLDivElement>(null);
-  const shown = useRef(new Set<string>(readSeen()));
+  const [pushOn, setPushOn] = useState(false);
+  const [pushMsg, setPushMsg] = useState<string | null>(null);
 
   const local = useMemo<Notice[]>(() => [
     ...(me?.mustChange ? [{ id: 'senha-padrao', level: 'err' as const, title: 'Senha padrão em uso', text: 'Troque a senha em Configurações → Minha senha.', to: '/configuracoes' }] : []),
@@ -38,16 +56,15 @@ export function NotificationBell({ className }: { className: string }) {
   const all = useMemo(() => [...local, ...list], [local, list]);
   const unread = all.filter((n) => !seen.includes(n.id));
 
-  // alerta no aparelho para avisos novos importantes (com o app aberto ou em segundo plano)
+  // mantém a assinatura de push sincronizada com o servidor (uma vez, num só sino)
   useEffect(() => {
-    if (perm !== 'granted') return;
-    for (const n of unread) {
-      if (n.level === 'info' || shown.current.has(n.id)) continue;
-      shown.current.add(n.id);
-      const opts = { body: n.text, tag: n.id, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', data: { url: n.to } };
-      void (async () => { try { const r = await navigator.serviceWorker?.getRegistration(); if (r) await r.showNotification(n.title, opts); else new Notification(n.title, opts); } catch { /* ignora */ } })();
-    }
-  }, [unread, perm]);
+    if (!primary || !online || !canPush() || Notification.permission !== 'granted') return;
+    subscribePush().then(() => setPushOn(true)).catch(() => setPushOn(false));
+  }, [primary, online]);
+  useEffect(() => {
+    if (!open || !canPush()) return;
+    navigator.serviceWorker.getRegistration().then((r) => r?.pushManager.getSubscription()).then((sub) => setPushOn(!!sub)).catch(() => { /* ignora */ });
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -59,7 +76,18 @@ export function NotificationBell({ className }: { className: string }) {
   useEffect(() => { setOpen(false); }, [loc.pathname]);
 
   const markAll = () => { const ids = [...new Set([...seen, ...all.map((n) => n.id)])]; setSeen(ids); writeSeen(ids); };
-  const enable = async () => { if (canNotify()) setPerm(await Notification.requestPermission()); };
+  const enable = async () => {
+    setPushMsg(null);
+    try {
+      const p = await Notification.requestPermission();
+      setPerm(p);
+      if (p !== 'granted') return;
+      await subscribePush();
+      setPushOn(true);
+      await send('POST', '/api/push/test', {});
+      setPushMsg('Pronto! Os avisos chegam neste aparelho mesmo com o app fechado.');
+    } catch (e) { setPushMsg(`Não foi possível ativar: ${(e as Error).message}`); }
+  };
 
   return (
     <div className="nt" ref={box}>
@@ -84,8 +112,12 @@ export function NotificationBell({ className }: { className: string }) {
               ))}
             </ul>
           )}
-          {canNotify() && perm === 'default' && <button className="btn btn-sm btn-block nt-enable" onClick={() => void enable()}><Icon.bell /> Receber alertas neste aparelho</button>}
-          {perm === 'denied' && canNotify() && <p className="nt-foot">Alertas do aparelho bloqueados no navegador.</p>}
+          {canPush() ? (
+            perm === 'denied' ? <p className="nt-foot">Alertas bloqueados. Libere em Ajustes → Notificações → EscalaBus.</p>
+              : (perm !== 'granted' || !pushOn) ? <button className="btn btn-sm btn-block nt-enable" onClick={() => void enable()}><Icon.bell /> Receber alertas neste aparelho (mesmo com o app fechado)</button>
+              : <p className="nt-foot"><Icon.check /> Alertas ativados neste aparelho.</p>
+          ) : isIos() ? <p className="nt-foot">Para receber alertas no iPhone, abra o EscalaBus pelo ícone da tela de início (Compartilhar → Adicionar à Tela de Início).</p> : null}
+          {pushMsg && <p className="nt-foot">{pushMsg}</p>}
         </div>
       )}
     </div>
