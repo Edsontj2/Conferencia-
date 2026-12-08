@@ -828,3 +828,42 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
   .content { padding-bottom: calc(env(safe-area-inset-bottom) + 5.5rem); }
   .toasts { bottom: calc(env(safe-area-inset-bottom) + 76px) !important; }
 }
+
+/* ===== Modais e folhas em "Liquid Glass" (não ocupam a tela toda) ===== */
+.modal-backdrop { background: rgba(30, 41, 99, .22); backdrop-filter: blur(6px) saturate(120%); -webkit-backdrop-filter: blur(6px) saturate(120%); align-items: center; padding: 1.25rem; }
+.modal, .add-sheet, .nt-panel {
+  position: relative; isolation: isolate;
+  background: linear-gradient(160deg, rgba(255, 255, 255, .72) 0%, rgba(255, 255, 255, .5) 45%, rgba(238, 242, 255, .58) 100%);
+  backdrop-filter: blur(30px) saturate(190%) brightness(1.06); -webkit-backdrop-filter: blur(30px) saturate(190%) brightness(1.06);
+  border: 1px solid rgba(255, 255, 255, .7);
+  box-shadow: 0 30px 70px rgba(30, 41, 99, .28), 0 2px 8px rgba(30, 41, 99, .08),
+    inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -1px 0 rgba(255, 255, 255, .35), inset 0 0 0 .5px rgba(255, 255, 255, .4);
+}
+/* brilho de vidro no topo */
+.modal::before, .add-sheet::before, .nt-panel::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
+  background: radial-gradient(120% 60% at 15% 0%, rgba(255, 255, 255, .75), transparent 55%), radial-gradient(80% 50% at 100% 100%, rgba(165, 180, 252, .25), transparent 60%);
+}
+.modal { border-radius: 28px; max-height: min(86vh, 860px); overflow: hidden; animation: glass-in .22s cubic-bezier(.2, .9, .3, 1.2); }
+@keyframes glass-in { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+.modal-head { border-bottom: 1px solid rgba(255, 255, 255, .55); background: transparent; }
+.modal-foot { background: rgba(255, 255, 255, .28); border-top: 1px solid rgba(255, 255, 255, .55); border-radius: 0 0 28px 28px; }
+.modal input, .modal select, .modal textarea { background: rgba(255, 255, 255, .7); border-color: rgba(148, 163, 184, .45); }
+.modal input:focus, .modal select:focus, .modal textarea:focus { background: rgba(255, 255, 255, .92); }
+.modal .tabs, .modal .seg { background: rgba(226, 232, 248, .6); }
+.modal .mv-preview, .modal .gtfs-list { background: rgba(255, 255, 255, .45); border-color: rgba(255, 255, 255, .7); }
+.add-sheet { border-bottom: 0; }
+.add-item, .more-item { background: rgba(255, 255, 255, .6); border-color: rgba(255, 255, 255, .8); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.sheet-backdrop { background: rgba(30, 41, 99, .22); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+@media (max-width: 960px) {
+  .modal-backdrop { padding: max(.9rem, env(safe-area-inset-top)) .75rem calc(env(safe-area-inset-bottom) + .9rem); align-items: center; }
+  .modal { height: auto; max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2rem); border-radius: 26px; max-width: 560px; }
+  .modal-foot { border-radius: 0 0 26px 26px; }
+  .add-sheet { width: calc(100% - 1.5rem); margin-bottom: calc(env(safe-area-inset-bottom) + .75rem); border-radius: 28px; border-bottom: 1px solid rgba(255, 255, 255, .7); padding-bottom: 1rem; max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2rem); }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .modal, .add-sheet, .nt-panel { background: rgba(255, 255, 255, .96); }
+}
+.modal, .add-sheet, .nt-panel { background: linear-gradient(160deg, rgba(255, 255, 255, .8) 0%, rgba(255, 255, 255, .62) 45%, rgba(238, 242, 255, .68) 100%); }
+.modal-backdrop, .sheet-backdrop { backdrop-filter: blur(10px) saturate(130%); -webkit-backdrop-filter: blur(10px) saturate(130%); }
+@media (max-width: 960px) { .modal { max-height: min(80dvh, calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2rem)); } }
