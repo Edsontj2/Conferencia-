@@ -100,5 +100,8 @@
       "path": "/api/cron/weekly",
       "schedule": "0 9 * * *"
     }
+  ],
+  "regions": [
+    "pdx1"
   ]
 }
