@@ -105,12 +105,17 @@ export function cleanUrl(raw: string): string {
  * Se o endereço informado responder "Tenant or user not found", tenta os outros clusters da mesma região.
  */
 export function poolerCandidates(url: string): string[] {
-  const m = /@aws-(\d+)-([a-z0-9-]+)\.pooler\.supabase\.com/.exec(url);
+  // aceita aws-0-us-east-1, aws-1-us-east-1… e o formato novo sem número (aws-us-east-1)
+  const m = /@aws-(?:(\d+)-)?([a-z]+-[a-z]+-\d+)\.pooler\.supabase\.com/.exec(url);
   if (!m) return [url];
-  const others = [0, 1, 2].filter((n) => String(n) !== m[1])
-    .map((n) => url.replace(`@aws-${m[1]}-${m[2]}.pooler`, `@aws-${n}-${m[2]}.pooler`));
-  return [url, ...others];
+  const host = m[0];
+  const variants = ['0', '1', '2', ''].filter((n) => n !== (m[1] ?? ''))
+    .map((n) => url.replace(host, `@aws-${n ? `${n}-` : ''}${m[2]}.pooler.supabase.com`));
+  return [url, ...variants];
 }
+
+/** "Tenant or user not found" (antigo) ou "tenant/user … not found" (atual): o projeto está em outro cluster do pooler. */
+export const isTenantNotFound = (msg: string) => /tenant(\/| or )user\b.*not found/i.test(msg);
 
 export interface DbOptions {
   /** postgres://… (Supabase). Vazio = PGlite em `pgliteDir` (ou em memória). */
@@ -144,7 +149,7 @@ export async function openDatabase(opts: DbOptions = {}): Promise<Database> {
       } catch (e) {
         lastErr = e;
         await p.end().catch(() => {});
-        if (!/tenant or user not found/i.test(String((e as Error).message))) break;
+        if (!isTenantNotFound(String((e as Error).message))) break;
       }
     }
     if (!pool) throw lastErr;

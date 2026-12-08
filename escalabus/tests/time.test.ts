@@ -54,15 +54,21 @@ describe('conexão Supabase', () => {
   });
 });
 
-import { poolerCandidates } from '../server/db';
+import { isTenantNotFound, poolerCandidates } from '../server/db';
 describe('pooler do Supabase', () => {
   it('gera endereços alternativos da mesma região', () => {
     expect(poolerCandidates('postgres://u.ref:p@aws-0-us-east-1.pooler.supabase.com:6543/postgres')).toEqual([
       'postgres://u.ref:p@aws-0-us-east-1.pooler.supabase.com:6543/postgres',
       'postgres://u.ref:p@aws-1-us-east-1.pooler.supabase.com:6543/postgres',
       'postgres://u.ref:p@aws-2-us-east-1.pooler.supabase.com:6543/postgres',
+      'postgres://u.ref:p@aws-us-east-1.pooler.supabase.com:6543/postgres',
     ]);
+    expect(poolerCandidates('postgres://u.ref:p@aws-us-west-2.pooler.supabase.com:6543/postgres')[1])
+      .toBe('postgres://u.ref:p@aws-0-us-west-2.pooler.supabase.com:6543/postgres');
     expect(poolerCandidates('postgres://u:p@localhost:5432/x')).toEqual(['postgres://u:p@localhost:5432/x']);
+    expect(isTenantNotFound('(ENOTFOUND) tenant/user escalabus_app.abc not found')).toBe(true);
+    expect(isTenantNotFound('Tenant or user not found')).toBe(true);
+    expect(isTenantNotFound('password authentication failed')).toBe(false);
   });
 });
 
