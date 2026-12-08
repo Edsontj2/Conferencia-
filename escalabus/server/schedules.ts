@@ -75,10 +75,26 @@ export async function getWeekend(q: Q, saturday: string) {
   };
 }
 
-/** Último fim de semana gerado antes deste (qualquer status, exceto cancelado). */
-async function previousWeekend(q: Q, saturday: string): Promise<Schedule | null> {
-  const [r] = await q<{ id: number }>("SELECT id FROM schedules WHERE saturday < ? AND status <> 'cancelada' ORDER BY saturday DESC, id DESC LIMIT 1", [saturday]);
-  return r ? repo.loadSchedule(q, Number(r.id)) : null;
+/**
+ * Base para repetir: para cada dia (sábado e domingo), a escala mais recente antes deste fim de semana
+ * que tenha serviços naquele dia (qualquer status, exceto cancelada).
+ */
+async function previousWeekend(q: Q, saturday: string): Promise<{ entries: Entry[]; basedOn: string | null }> {
+  const rows = await q<{ id: number; saturday: string }>("SELECT id, saturday FROM schedules WHERE saturday < ? AND status <> 'cancelada' ORDER BY saturday DESC, id DESC LIMIT 6", [saturday]);
+  const entries: Entry[] = [];
+  const done = new Set<number>();
+  let basedOn: string | null = null;
+  for (const r of rows) {
+    const s = await repo.loadSchedule(q, Number(r.id));
+    for (const wd of [6, 0]) {
+      if (done.has(wd)) continue;
+      const day = (s?.entries ?? []).filter((e) => weekdayOf(e.date) === wd && e.serviceId != null);
+      if (!day.length) continue;
+      entries.push(...day); done.add(wd); basedOn ??= String(r.saturday);
+    }
+    if (done.size === 2) break;
+  }
+  return { entries, basedOn };
 }
 
 /**
@@ -113,7 +129,7 @@ export async function generate(q: Q, saturday: string, seed?: number) {
   const ctx = await weekendContext(q, saturday, existing?.id ?? null);
   const slots = buildSlotsFromServices(saturday, await repo.listServices(q), [...ctx.lines.values()], [...ctx.buses.values()]);
   const prev = await previousWeekend(q, saturday);
-  const copy = prev ? copyPrevious(slots.entries, prev.entries, ctx) : { kept: 0, changed: 0 };
+  const copy = copyPrevious(slots.entries, prev.entries, ctx);
   const r = generateSchedule({
     entries: slots.entries, people: [...ctx.people.values()], otherConfirmed: ctx.otherConfirmed,
     settings: ctx.settings, historyCounts: await repo.historyCounts(q), seed,
@@ -124,7 +140,7 @@ export async function generate(q: Q, saturday: string, seed?: number) {
     entries, unfilled: r.unfilled, skipped: slots.skipped, exhaustive: r.exhaustive,
     issues: validateSchedule(entries, ctx),
     existing: existing ? { id: existing.id, status: existing.status, version: existing.version } : null,
-    basedOn: prev?.saturday ?? null, kept: copy.kept, changed: copy.changed,
+    basedOn: prev.basedOn, kept: copy.kept, changed: copy.changed,
   };
 }
 

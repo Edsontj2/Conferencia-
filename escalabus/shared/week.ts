@@ -257,12 +257,12 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
     }
   }
   /** Pode assumir a vaga? `strict` exige o turno da pessoa. */
-  const canTake = (p: Person, e: WeekEntry, role: AssignRole, strict: boolean, ignoreShift = false) => {
+  const canTake = (p: Person, e: WeekEntry, role: AssignRole, strict: boolean, ignoreShift = false, dayMax?: number) => {
     if (p.role !== roleNeeded(role)) return false;
     if (p.daysOff?.includes(weekdayOf(e.date)) || excluded(p.id, e.date)) return false;
     const today = busy.get(p.id)?.get(e.date) ?? [];
     // no automático: 1 serviço por dia (jornada normal); quinzena ou sobra = dois serviços
-    if (today.length >= (quinzenaOn(p, e.date) || doubles(p.id, e.date) ? 2 : 1)) return false;
+    if (today.length >= Math.max(dayMax ?? 1, quinzenaOn(p, e.date) || doubles(p.id, e.date) ? 2 : 1)) return false;
     if (!today.length && daysOf(p.id).size >= limitDays && !daysOf(p.id).has(e.date)) return false;
     if (isValidHM(e.startTime) && isValidHM(e.endTime)) {
       const iv = absInterval(e.date, e.startTime, e.endTime);
@@ -326,7 +326,8 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
         const pid = role === 'driver' ? prev.driverId : prev.conductorId;
         if (pid == null || !free(e, role)) continue;
         const p = pm.get(pid);
-        if (p?.active && canTake(p, e, role, true)) { assign(e, role, p); kept++; } else changed++;
+        // quem já dobrava neste dia na escala anterior continua dobrando (até o limite configurado)
+        if (p?.active && canTake(p, e, role, true, false, input.settings.maxServicesPerDay)) { assign(e, role, p); kept++; } else changed++;
       }
     }
   }
