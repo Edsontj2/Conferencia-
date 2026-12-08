@@ -78,9 +78,12 @@ export async function getWeekend(q: Q, saturday: string) {
 /**
  * Base para repetir: para cada dia (sábado e domingo), a escala mais recente antes deste fim de semana
  * que tenha serviços naquele dia (qualquer status, exceto cancelada).
+ * Com a alternância (sábado sim, sábado não), a base é a de duas semanas antes (mesmo "turno" de fim de semana).
  */
-async function previousWeekend(q: Q, saturday: string): Promise<{ entries: Entry[]; basedOn: string | null }> {
-  const rows = await q<{ id: number; saturday: string }>("SELECT id, saturday FROM schedules WHERE saturday < ? AND status <> 'cancelada' ORDER BY saturday DESC, id DESC LIMIT 6", [saturday]);
+async function previousWeekend(q: Q, saturday: string, alternation: boolean): Promise<{ entries: Entry[]; basedOn: string | null }> {
+  const all = await q<{ id: number; saturday: string }>("SELECT id, saturday FROM schedules WHERE saturday < ? AND status <> 'cancelada' ORDER BY saturday DESC, id DESC LIMIT 12", [saturday]);
+  const weeks = (d: string) => Math.round((Date.parse(`${saturday}T12:00:00Z`) - Date.parse(`${d}T12:00:00Z`)) / (7 * 86_400_000));
+  const rows = alternation ? all.filter((r) => weeks(String(r.saturday)) % 2 === 0) : all;
   const entries: Entry[] = [];
   const done = new Set<number>();
   let basedOn: string | null = null;
@@ -128,7 +131,7 @@ export async function generate(q: Q, saturday: string, seed?: number) {
   const existing = await repo.openScheduleForWeekend(q, saturday);
   const ctx = await weekendContext(q, saturday, existing?.id ?? null);
   const slots = buildSlotsFromServices(saturday, await repo.listServices(q), [...ctx.lines.values()], [...ctx.buses.values()]);
-  const prev = await previousWeekend(q, saturday);
+  const prev = await previousWeekend(q, saturday, ctx.settings.weekendAlternation !== false);
   const copy = copyPrevious(slots.entries, prev.entries, ctx);
   const r = generateSchedule({
     entries: slots.entries, people: [...ctx.people.values()], otherConfirmed: ctx.otherConfirmed,
