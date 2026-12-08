@@ -105,6 +105,15 @@ export function PersonForm({ initial, used, onClose, onSaved }: { initial: Form;
   const lines = new Map((catalog?.lines ?? []).map((l) => [l.id, l.code]));
   const weekServices = (catalog?.services ?? []).filter((s) => s.active && s.weekday !== 0 && s.weekday !== 6)
     .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  // manhã x tarde: pelo turno do serviço; sem turno reconhecível, pelo horário de saída (antes do meio-dia = manhã)
+  const isMorning = (s: (typeof weekServices)[number]) => {
+    const n = s.shiftName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (n.includes('manh') || n.includes('madrug')) return true;
+    if (n.includes('tard') || n.includes('noit')) return false;
+    return s.startTime < '12:00';
+  };
+  const amServices = weekServices.filter((s) => isMorning(s) || s.id === initial.prefAmServiceId);
+  const pmServices = weekServices.filter((s) => !isMorning(s) || s.id === initial.prefPmServiceId);
   const svcLabel = (s: (typeof weekServices)[number]) => `${s.startTime}–${s.endTime} · linha ${lines.get(s.lineId) ?? '?'}${s.code ? ` · nº ${s.code}` : ''}`;
   const pickShift = (name: string) => {
     const sh = shifts.find((x) => x.name === name);
@@ -167,17 +176,17 @@ export function PersonForm({ initial, used, onClose, onSaved }: { initial: Form;
             <button type="button" key={d} className={(f.daysOff ?? []).includes(i) ? 'on' : ''} onClick={() => toggleDay(i)}>{d}</button>
           ))}</div>
         </Field>
-        <label className="check"><input type="checkbox" checked={!!f.quinzena} onChange={(e) => set('quinzena', e.target.checked)} /> <b>Quinzena</b> — trabalha de segunda a sexta em jornada dupla (manhã + tarde)</label>
+        <label className="check"><input type="checkbox" checked={!!f.quinzena} onChange={(e) => set('quinzena', e.target.checked)} /> <span><b>Quinzena</b> — trabalha de segunda a sexta em jornada dupla (manhã + tarde)</span></label>
         {f.quinzena && (
           <div className="quinzena-box">
             <Field label="Serviço preferencial da manhã">
               <select value={f.prefAmServiceId ?? ''} onChange={(e) => set('prefAmServiceId', e.target.value ? Number(e.target.value) : null)}>
-                <option value="">— escolha —</option>{weekServices.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}
+                <option value="">— escolha —</option>{amServices.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}
               </select>
             </Field>
             <Field label="Serviço preferencial da tarde">
               <select value={f.prefPmServiceId ?? ''} onChange={(e) => set('prefPmServiceId', e.target.value ? Number(e.target.value) : null)}>
-                <option value="">— escolha —</option>{weekServices.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}
+                <option value="">— escolha —</option>{pmServices.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}
               </select>
             </Field>
             <Field label="Quinzena até (opcional)" hint="Depois desta data a pessoa volta ao normal.">
