@@ -11,6 +11,7 @@ const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: Icon.home, end: true },
   { to: '/semana', label: 'Escala da semana', icon: Icon.calendar },
   { to: '/escala', label: 'Fim de semana', icon: Icon.calendar },
+  { to: '/ocorrencias', label: 'Faltas e sobras', icon: Icon.swap },
   { to: '/importadas', label: 'Escalas importadas', icon: Icon.upload },
   { to: '/pessoas', label: 'Pessoas', icon: Icon.people },
   { to: '/linhas', label: 'Linhas', icon: Icon.route },

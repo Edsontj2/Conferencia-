@@ -12,6 +12,7 @@ import type { GenerateResponse, WeekendData } from '../types';
 import type { AssignRole, Entry, Issue, Schedule } from '../../shared/types';
 import { buildContextMaps, canConfirm, hasErrors, validateSchedule, type RuleContext } from '../../shared/rules';
 import { compareEntries, newId } from '../../shared/generator';
+import { indexOccurrences } from '../../shared/occurrences';
 import { addDays, crossesMidnight, dayLabel, fmtDate, isSaturday, isValidDate, nextSaturday, sundayOf, todayLocal, weekendSaturdayOf } from '../../shared/time';
 
 interface Working { entries: Entry[]; dirty: boolean; fromProposal: boolean }
@@ -79,6 +80,7 @@ export function EscalaPage() {
       saturday, ...buildContextMaps(catalog.people, catalog.lines, catalog.buses),
       otherConfirmed: data.context.otherConfirmed, settings: catalog.settings,
       baseline: schedule?.entries, historyMissing: data.context.historyMissing,
+      occ: indexOccurrences(data.context.occurrences ?? [], saturday, sundayOf(saturday)),
     };
   }, [catalog, data, saturday, schedule]);
 
@@ -171,6 +173,7 @@ export function EscalaPage() {
       const r = await send<GenerateResponse>('POST', '/api/schedules/generate', { saturday });
       setProposal(r); setWorking(null);
       if (r.entries.length === 0) toast('Nenhum serviço ativo cadastrado para este fim de semana.', 'err');
+      else if (r.basedOn) toast(`Partiu da escala de ${fmtDate(r.basedOn)}: ${r.kept ?? 0} vaga(s) repetidas${r.changed ? `, ${r.changed} mudaram por regra (folga, ausência, sobra, turno)` : ''}.`);
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
 

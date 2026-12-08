@@ -5,10 +5,11 @@ import type { Database, Mode, Q } from './db.js';
 import { nowIso } from './db.js';
 import { HttpError } from './schedules.js';
 import * as repo from './repo.js';
-import { openWeek, saveWeek, weekContext } from './week.js';
+import { buildWeek, openWeek, saveWeek } from './week.js';
 import { matchPerson } from '../shared/extras.js';
 import { addDays, dayLabel, fmtDate, isValidDate, isValidHM, todayLocal, weekdayOf } from '../shared/time.js';
-import { generateWeek, mondayOf, validateWeek, weekDates, weekSlots, quinzenaOn } from '../shared/week.js';
+import { mondayOf, validateWeek, weekDates, quinzenaOn } from '../shared/week.js';
+import { addOccurrence } from './occurrences.js';
 import { SERVICE_DAY_LABEL, type Person, type WeekPin } from '../shared/types.js';
 
 /**
@@ -20,9 +21,10 @@ export const assistantEnabled = () => Boolean(process.env.OPENAI_API_KEY);
 export const DEFAULT_AI_MODEL = 'gpt-5.4-mini';
 
 const DAYS = ['seg', 'ter', 'qua', 'qui', 'sex'] as const;
+const DAYS7 = [...DAYS, 'sab', 'dom'] as const;
 const Plan = {
   type: 'object', additionalProperties: false,
-  required: ['reply', 'action', 'week', 'pins', 'absences'],
+  required: ['reply', 'action', 'week', 'pins', 'absences', 'sobras'],
   properties: {
     reply: { type: 'string', description: 'Resposta curta em português para a gestora: o que será feito e dúvidas, se houver.' },
     action: { type: 'string', enum: ['gerar', 'ajustar', 'nenhuma'], description: 'gerar = montar a semana do zero; ajustar = mudar só o pedido na escala existente; nenhuma = só responder.' },
@@ -46,7 +48,14 @@ const Plan = {
       type: 'array', description: 'Pessoas que NÃO podem trabalhar (folga extra, férias, atestado) nos dias indicados.',
       items: {
         type: 'object', additionalProperties: false, required: ['person', 'days'],
-        properties: { person: { type: 'string' }, days: { type: 'array', items: { type: 'string', enum: [...DAYS] } } },
+        properties: { person: { type: 'string' }, days: { type: 'array', items: { type: 'string', enum: [...DAYS7] } } },
+      },
+    },
+    sobras: {
+      type: 'array', description: 'Sobra: a pessoa não trabalha num dia (off) e dobra em outro (double), fazendo dois serviços. Ex.: "fulano dobra no sábado para folgar no domingo".',
+      items: {
+        type: 'object', additionalProperties: false, required: ['person', 'off', 'double'],
+        properties: { person: { type: 'string' }, off: { type: 'string', enum: [...DAYS7] }, double: { type: 'string', enum: [...DAYS7] } },
       },
     },
   },
@@ -56,6 +65,7 @@ interface PlanOut {
   reply: string; action: 'gerar' | 'ajustar' | 'nenhuma'; week: string;
   pins: { person: string; role: string; days: string[]; line: string; start: string; end: string; serviceId: number }[];
   absences: { person: string; days: string[] }[];
+  sobras: { person: string; off: string; double: string }[];
 }
 
 async function context(q: Q, monday: string) {
@@ -81,7 +91,9 @@ const SYSTEM = `Você é o assistente de escalas de uma empresa de ônibus do DF
 - "Monte a escala desta semana" = action "gerar". Mudanças pontuais numa escala existente ("troque", "coloque", "tire") = "ajustar". Perguntas = "nenhuma".
 - Quando ela disser que alguém trabalha num horário/linha (ex.: "o fulano entra às 6 da manhã no .6"), crie um pin com o nome, a linha e o horário exatamente como pedido, mesmo que a pessoa seja de outro turno: o sistema aceita.
 - Linhas podem ser citadas só pelo final (".6" = linha terminada em .6). Horários sempre HH:MM (6 da manhã = 06:00; 2 da tarde = 14:00).
-- Sem dia informado = todos os dias (deixe days vazio). Folga/férias/atestado = absences.
+- Sem dia informado = todos os dias (deixe days vazio). Folga/férias/atestado/falta = absences.
+- Sobra = a pessoa falta num dia e dobra (faz dois serviços) em outro, ou troca o domingo pelo sábado dobrando no sábado: use sobras (off = dia que não trabalha, double = dia que dobra).
+- Ausências e sobras ficam registradas e valem para a escala da semana e a do fim de semana.
 - Não invente pessoas, linhas ou horários que não foram pedidos. Responda em português, curto.`;
 
 export async function runAssistant(q: Q, user: string, input: { monday: string; message: string; source?: string }) {
@@ -127,10 +139,21 @@ export async function runAssistant(q: Q, user: string, input: { monday: string; 
       lineCode: p.line || undefined, startTime: isValidHM(p.start) ? p.start : undefined, endTime: isValidHM(p.end) ? p.end : undefined,
     });
   }
-  const exclusions = new Map<number, Set<string>>();
+  // ausências e sobras ficam registradas (valem para a semana e o fim de semana, e para gerar de novo)
+  const date7 = (d: string) => addDays(monday, DAYS7.indexOf(d as (typeof DAYS7)[number]));
+  let absences = 0;
   for (const a of plan.absences) {
     const id = findPerson(a.person);
-    if (id != null) exclusions.set(id, new Set(daysToDates(a.days)));
+    if (id == null) continue;
+    const ds = a.days.length ? a.days.map(date7) : dates;
+    for (const d of [...new Set(ds)]) await addOccurrence(q, user, { personId: id, kind: 'ausencia', dateFrom: d, dateTo: d, doubleDate: null, note: 'pedido ao assistente' });
+    absences++;
+  }
+  for (const sb of plan.sobras ?? []) {
+    const id = findPerson(sb.person);
+    if (id == null || sb.off === sb.double) continue;
+    await addOccurrence(q, user, { personId: id, kind: 'sobra', dateFrom: date7(sb.off), dateTo: date7(sb.off), doubleDate: date7(sb.double), note: 'pedido ao assistente' });
+    notes.push(`Sobra registrada: ${ctx.people.find((p) => p.id === id)?.name} folga ${dayLabel(date7(sb.off)).toLowerCase()} e dobra ${dayLabel(date7(sb.double)).toLowerCase()}.`);
   }
 
   let applied: { scheduleId: number; unfilled: number; pinProblems: string[]; errors: number } | null = null;
@@ -139,13 +162,9 @@ export async function runAssistant(q: Q, user: string, input: { monday: string; 
     if (existing?.status === 'confirmada') {
       notes.push('A escala desta semana já está confirmada: reabra-a para o assistente alterar.');
     } else {
-      const wctx = await weekContext(q, monday);
       const adjust = plan.action === 'ajustar' && !!existing;
-      const slots = adjust ? existing!.entries : weekSlots(monday, await repo.listServices(q), await repo.listLines(q), await repo.listBuses(q));
-      const prev = await openWeek(q, addDays(monday, -7));
-      const previous = new Map<number, { driverId: number | null; conductorId: number | null }>();
-      for (const e of prev?.entries ?? []) if (e.serviceId != null && !previous.has(e.serviceId)) previous.set(e.serviceId, { driverId: e.driverId, conductorId: e.conductorId });
-      const g = generateWeek({ monday, slots, people: wctx.peopleList, settings: wctx.settings, weekendWork: wctx.weekendWork, previous, pins, exclusions, keepAssigned: adjust });
+      const g = await buildWeek(q, monday, { pins, keepAssigned: adjust, slots: adjust ? existing!.entries : undefined });
+      const wctx = g.ctx;
       const saved = await saveWeek(q, user, { monday, entries: g.entries, id: existing?.id ?? null, source: input.source ?? 'assistente', notes: existing?.notes ?? null });
       const issues = validateWeek(saved.entries, wctx);
       applied = { scheduleId: saved.id, unfilled: g.unfilled, pinProblems: g.pinProblems, errors: issues.filter((i) => i.severity === 'error').length };
@@ -155,7 +174,7 @@ export async function runAssistant(q: Q, user: string, input: { monday: string; 
     applied ? `Escala ${plan.action === 'ajustar' ? 'ajustada' : 'montada'} e salva como rascunho${applied.unfilled ? ` — ${applied.unfilled} vaga(s) ficaram sem gente disponível` : ''}${applied.errors ? ` — ${applied.errors} problema(s) para revisar` : ''}.` : '',
   ].filter(Boolean).join('\n');
   await q('INSERT INTO assistant_log (at, username, monday, prompt, reply, ok) VALUES (?, ?, ?, ?, ?, 1)', [nowIso(), user, monday, input.message, reply]);
-  return { reply, monday, action: plan.action, applied, pins: pins.length, absences: exclusions.size };
+  return { reply, monday, action: plan.action, applied, pins: pins.length, absences };
 }
 
 /** Escala automática de segunda-feira: com o assistente (instruções permanentes) ou só com as regras. */
@@ -167,9 +186,7 @@ export async function autoWeekly(q: Q, monday: string) {
     const r = await runAssistant(q, 'automático', { monday, message: `Monte a escala desta semana seguindo as instruções permanentes.`, source: 'automatico' });
     return { done: 'assistente', ...r };
   }
-  const wctx = await weekContext(q, monday);
-  const slots = weekSlots(monday, await repo.listServices(q), await repo.listLines(q), await repo.listBuses(q));
-  const g = generateWeek({ monday, slots, people: wctx.peopleList, settings: wctx.settings, weekendWork: wctx.weekendWork });
+  const g = await buildWeek(q, monday);
   const s = await saveWeek(q, 'automático', { monday, entries: g.entries, source: 'automatico' });
   return { done: 'regras', scheduleId: s.id, unfilled: g.unfilled };
 }

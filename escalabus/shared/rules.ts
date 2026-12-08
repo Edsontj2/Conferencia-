@@ -2,7 +2,7 @@ import {
   absInterval, addDays, dayLabel, fitsAvailability, fmtDate, isSaturday, isValidHM, overlaps, sundayOf,
 } from './time.js';
 import type {
-  AssignRole, Bus, ConfirmedWork, Entry, HistoryMissing, Issue, Line, Person, Settings,
+  AssignRole, Bus, ConfirmedWork, Entry, HistoryMissing, Issue, Line, OccurrenceIndex, Person, Settings,
 } from './types.js';
 import { roleOf } from './types.js';
 
@@ -13,7 +13,9 @@ export interface RuleContext {
   buses: Map<number, Bus>;
   /** Participações em OUTRAS escalas confirmadas (normalmente ±7 dias do fim de semana). */
   otherConfirmed: ConfirmedWork[];
-  settings: Pick<Settings, 'maxServicesPerDay' | 'allowBothDays' | 'allowOutsideShift'>;
+  settings: Pick<Settings, 'maxServicesPerDay' | 'allowBothDays' | 'allowOutsideShift' | 'weekendAlternation'>;
+  /** Ausências e sobras cadastradas no fim de semana. */
+  occ?: OccurrenceIndex;
   /**
    * Versão já salva da escala. Atribuições que não mudaram (mesma pessoa, mesma vaga, mesmos horários)
    * não são reprovadas por mudanças posteriores no cadastro (pessoa inativada, turno alterado),
@@ -88,7 +90,7 @@ export function candidateProblem(
   entry: Entry,
   role: AssignRole,
   person: Person,
-  ctx: Pick<RuleContext, 'settings'> & { confirmedIdx: Map<number, Set<string>> },
+  ctx: { settings: Pick<Settings, 'allowOutsideShift' | 'weekendAlternation'> & Partial<Pick<Settings, 'maxServicesPerDay' | 'allowBothDays'>>; confirmedIdx: Map<number, Set<string>> },
   others: Entry[],
   opts: { skipCadastro?: boolean } = {},
 ): Problem | null {
@@ -99,8 +101,11 @@ export function candidateProblem(
       return { code: 'AVAILABILITY', text: `turno incompatível (disponível ${person.availStart}–${person.availEnd})` };
     }
   }
-  const wc = weeklyConflict(person.id, entry.date, ctx.confirmedIdx);
-  if (wc) return wc;
+  // alternância semanal só quando ligada nas configurações (padrão antigo: ligada)
+  if (ctx.settings.weekendAlternation !== false) {
+    const wc = weeklyConflict(person.id, entry.date, ctx.confirmedIdx);
+    if (wc) return wc;
+  }
   if (!entryTimesValid(entry)) return null;
   const iv = entryInterval(entry);
   let sameDay = 0;
@@ -115,7 +120,7 @@ export function candidateProblem(
       return { code: 'PERSON_OVERLAP', text: `já escalado(a) em horário sobreposto (${safeDay(o.date).toLowerCase()} ${o.startTime}–${o.endTime})` };
     }
   }
-  if (sameDay >= ctx.settings.maxServicesPerDay) {
+  if (sameDay >= (ctx.settings.maxServicesPerDay ?? Infinity)) {
     return { code: 'DAY_LIMIT', text: `já atingiu o limite de ${ctx.settings.maxServicesPerDay} serviço(s) no dia` };
   }
   return null;
@@ -185,7 +190,10 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
         continue;
       }
       // Sobreposição e limite diário são verificados abaixo de forma agregada; aqui: cadastro + alternância.
-      const problem = candidateProblem(e, role, p, { settings: { maxServicesPerDay: Infinity, allowOutsideShift: ctx.settings.allowOutsideShift }, confirmedIdx }, [], { skipCadastro: keep });
+      const problem = candidateProblem(e, role, p, { settings: { maxServicesPerDay: Infinity, allowOutsideShift: ctx.settings.allowOutsideShift, weekendAlternation: ctx.settings.weekendAlternation }, confirmedIdx }, [], { skipCadastro: keep });
+      if (ctx.occ?.off.get(pid)?.has(e.date) && !keep) {
+        issues.push({ code: 'ABSENT', severity: 'error', entryId: e.id, role, message: `${label(e)}: ${p.name} tem ausência/sobra registrada neste dia.` });
+      }
       if (problem) {
         issues.push({ code: problem.code, severity: 'error', entryId: e.id, role, message: `${label(e)}: ${p.name} ${problem.text}.` });
       } else if (!keep && ctx.settings.allowOutsideShift && isOutsideShift(e, p)) {
@@ -236,12 +244,14 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
       if (!perDay.has(x.e.date)) perDay.set(x.e.date, []);
       perDay.get(x.e.date)!.push(x);
     }
+    const dbl = ctx.occ?.double.get(pid);
     for (const [date, xs] of perDay) {
-      if (xs.length > ctx.settings.maxServicesPerDay) {
+      const limit = dbl?.has(date) ? Math.max(2, ctx.settings.maxServicesPerDay) : ctx.settings.maxServicesPerDay;
+      if (xs.length > limit) {
         for (const x of xs) {
           issues.push({
             code: 'DAY_LIMIT', severity: 'error', entryId: x.e.id, role: x.role,
-            message: `${name} tem ${xs.length} serviços em ${fmtDate(date)} (limite configurado: ${ctx.settings.maxServicesPerDay}).`,
+            message: `${name} tem ${xs.length} serviços em ${fmtDate(date)} (limite configurado: ${limit}).`,
           });
         }
       }
@@ -270,10 +280,19 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
   if (entries.length === 0) {
     issues.push({ code: 'EMPTY', severity: 'incomplete', message: 'A escala não tem nenhum serviço.' });
   }
-  if (ctx.historyMissing?.saturday) {
+  // Sobras: no dia da dobra a pessoa faz dois serviços
+  for (const [pid, ds] of ctx.occ?.double ?? []) {
+    for (const d of ds) {
+      if (d !== sat && d !== sun) continue;
+      const n = entries.filter((e) => e.date === d && (e.driverId === pid || e.conductorId === pid)).length;
+      if (n < 2) issues.push({ code: 'SOBRA', severity: 'warning', message: `${ctx.people.get(pid)?.name ?? `#${pid}`} tem sobra: deve dobrar no ${dayLabel(d).toLowerCase()} (está com ${n} serviço).` });
+    }
+  }
+  const alternation = ctx.settings.weekendAlternation !== false;
+  if (alternation && ctx.historyMissing?.saturday) {
     issues.push({ code: 'NO_HISTORY_SAT', severity: 'warning', message: historyMissingMessage(addDays(sat, -7)) });
   }
-  if (ctx.historyMissing?.sunday) {
+  if (alternation && ctx.historyMissing?.sunday) {
     issues.push({ code: 'NO_HISTORY_SUN', severity: 'warning', message: historyMissingMessage(addDays(sun, -7)) });
   }
   return dedupe(issues);

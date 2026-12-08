@@ -8,6 +8,7 @@ import { LoginPage } from './pages/Login';
 import { EscalaPage } from './pages/Escala';
 import { ImportadasPage } from './pages/Importadas';
 import { SemanaPage } from './pages/Semana';
+import { OcorrenciasPage } from './pages/Ocorrencias';
 import { InicioPage } from './pages/Inicio';
 import { RelatorioPage } from './pages/Relatorio';
 import { HistoricoPage } from './pages/Historico';
@@ -38,6 +39,7 @@ function App() {
         <Route index element={<InicioPage />} />
         <Route path="semana" element={<SemanaPage />} />
         <Route path="escala" element={<EscalaPage />} />
+        <Route path="ocorrencias" element={<OcorrenciasPage />} />
         <Route path="importadas" element={<ImportadasPage />} />
         <Route path="importadas/:id" element={<ImportadasPage />} />
         <Route path="relatorio" element={<RelatorioPage />} />

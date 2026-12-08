@@ -18,6 +18,7 @@ import { registerEmployeeAdminRoutes, registerEmployeeRoutes } from './employees
 import { registerExtraAdminRoutes } from './extras.js';
 import { registerWeekRoutes } from './week.js';
 import { registerAssistantRoutes, registerCronRoutes } from './assistant.js';
+import { registerOccurrenceRoutes } from './occurrences.js';
 import { isSaturday, isValidDate, isValidHM } from '../shared/time.js';
 import { serviceBusConflicts } from '../shared/rules.js';
 import { phoneProblem, normalizePhone } from '../shared/whatsapp.js';
@@ -91,6 +92,7 @@ const settingsIn = z.object({
   aiModel: z.string().trim().max(60).optional(),
   aiRules: z.string().max(4000).optional(),
   autoWeekly: z.boolean().optional(),
+  weekendAlternation: z.boolean().optional(),
 });
 const entryIn = z.object({
   id: z.string().min(1).max(64),
@@ -225,6 +227,7 @@ export function createApp(opts: AppOptions) {
   registerExtraAdminRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.isAdmin, parse);
   registerWeekRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
   registerAssistantRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
+  registerOccurrenceRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
 
   /* ---------- usuários e acessos (somente administradores) ---------- */
   const adminOnly = (req: Request) => { if (!A(req).auth.isAdmin) throw new HttpError(403, 'Somente administradores podem gerenciar usuários.'); };

@@ -1,11 +1,12 @@
 import type { Q } from './db.js';
 import { nowIso } from './db.js';
 import * as repo from './repo.js';
-import { buildContextMaps, canConfirm, hasErrors, validateSchedule, type RuleContext } from '../shared/rules.js';
+import { buildContextMaps, candidateProblem, canConfirm, hasErrors, indexConfirmed, isOutsideShift, validateSchedule, type RuleContext } from '../shared/rules.js';
+import { listOccurrences, occurrenceIndex } from './occurrences.js';
 import { buildSlotsFromServices, compareEntries, generateSchedule } from '../shared/generator.js';
 import { diffEntries } from '../shared/diff.js';
-import { addDays, isSaturday, sundayOf } from '../shared/time.js';
-import type { Entry, Issue, Schedule } from '../shared/types.js';
+import { addDays, isSaturday, sundayOf, weekdayOf } from '../shared/time.js';
+import type { AssignRole, Entry, Issue, Schedule } from '../shared/types.js';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public details?: unknown) { super(message); }
@@ -26,8 +27,9 @@ export async function weekendContext(q: Q, saturday: string, scheduleId: number 
   const settings = await repo.getSettings(q);
   const hasSat = await repo.hasConfirmedOn(q, addDays(saturday, -7), scheduleId);
   const hasSun = await repo.hasConfirmedOn(q, addDays(sun, -7), scheduleId);
+  const occ = await occurrenceIndex(q, saturday, sun);
   return {
-    saturday, ...buildContextMaps(people, lines, buses), otherConfirmed, settings, baseline,
+    saturday, ...buildContextMaps(people, lines, buses), otherConfirmed, settings, baseline, occ,
     historyMissing: { saturday: !hasSat, sunday: !hasSun },
   };
 }
@@ -69,24 +71,60 @@ export async function getWeekend(q: Q, saturday: string) {
   const cancelled = (await repo.listSchedulesMeta(q, { from: saturday, to: saturday, status: 'cancelada' })).filter((s) => s.saturday === saturday);
   return {
     saturday, sunday: sundayOf(saturday), schedule, issues, cancelled,
-    context: { otherConfirmed: ctx.otherConfirmed, historyMissing: ctx.historyMissing, historyCounts: await repo.historyCounts(q) },
+    context: { otherConfirmed: ctx.otherConfirmed, historyMissing: ctx.historyMissing, historyCounts: await repo.historyCounts(q), occurrences: await listOccurrences(q, saturday, sundayOf(saturday)) },
   };
 }
 
-/** Sorteio: retorna uma PROPOSTA (não salva). O cliente decide salvar como rascunho. */
+/** Último fim de semana gerado antes deste (qualquer status, exceto cancelado). */
+async function previousWeekend(q: Q, saturday: string): Promise<Schedule | null> {
+  const [r] = await q<{ id: number }>("SELECT id FROM schedules WHERE saturday < ? AND status <> 'cancelada' ORDER BY saturday DESC, id DESC LIMIT 1", [saturday]);
+  return r ? repo.loadSchedule(q, Number(r.id)) : null;
+}
+
+/**
+ * Copia a última escala: cada pessoa volta para o mesmo serviço do mesmo dia (sábado/domingo),
+ * desde que as regras dela não tenham mudado (ativa, mesma função, no turno, sem ausência/sobra, sem conflito).
+ */
+export function copyPrevious(slots: Entry[], prev: Entry[], ctx: RuleContext): { kept: number; changed: number } {
+  const map = new Map<string, Entry>();
+  for (const e of prev) if (e.serviceId != null) { const k = `${weekdayOf(e.date)}|${e.serviceId}`; if (!map.has(k)) map.set(k, e); }
+  const confirmedIdx = indexConfirmed(ctx.otherConfirmed);
+  let kept = 0; let changed = 0;
+  for (const e of slots) {
+    const pe = e.serviceId == null ? undefined : map.get(`${weekdayOf(e.date)}|${e.serviceId}`);
+    if (!pe) continue;
+    for (const role of ['driver', 'conductor'] as AssignRole[]) {
+      const pid = role === 'driver' ? pe.driverId : pe.conductorId;
+      if (pid == null) continue;
+      const p = ctx.people.get(pid);
+      const ok = !!p && !ctx.occ?.off.get(pid)?.has(e.date) && !isOutsideShift(e, p)
+        && !candidateProblem(e, role, p, { settings: ctx.settings, confirmedIdx }, slots);
+      if (!ok) { changed++; continue; }
+      if (role === 'driver') { e.driverId = p.id; e.driverName = p.name; } else { e.conductorId = p.id; e.conductorName = p.name; }
+      kept++;
+    }
+  }
+  return { kept, changed };
+}
+
+/** Sorteio: retorna uma PROPOSTA (não salva). Parte da última escala e só muda o que as regras exigem. */
 export async function generate(q: Q, saturday: string, seed?: number) {
   const existing = await repo.openScheduleForWeekend(q, saturday);
   const ctx = await weekendContext(q, saturday, existing?.id ?? null);
   const slots = buildSlotsFromServices(saturday, await repo.listServices(q), [...ctx.lines.values()], [...ctx.buses.values()]);
+  const prev = await previousWeekend(q, saturday);
+  const copy = prev ? copyPrevious(slots.entries, prev.entries, ctx) : { kept: 0, changed: 0 };
   const r = generateSchedule({
     entries: slots.entries, people: [...ctx.people.values()], otherConfirmed: ctx.otherConfirmed,
     settings: ctx.settings, historyCounts: await repo.historyCounts(q), seed,
+    keepAssigned: true, exclusions: ctx.occ?.off, doubles: ctx.occ?.double,
   });
   const entries = normalizeEntries(r.entries, ctx);
   return {
     entries, unfilled: r.unfilled, skipped: slots.skipped, exhaustive: r.exhaustive,
     issues: validateSchedule(entries, ctx),
     existing: existing ? { id: existing.id, status: existing.status, version: existing.version } : null,
+    basedOn: prev?.saturday ?? null, kept: copy.kept, changed: copy.changed,
   };
 }
 

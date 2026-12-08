@@ -1,4 +1,4 @@
-import type { Bus, ConfirmedWork, Entry, HistoryMissing, Issue, Line, Person, Recipient, Schedule, Service, Settings } from '../shared/types';
+import type { Bus, ConfirmedWork, Entry, HistoryMissing, Issue, Line, Person, Occurrence, Recipient, Schedule, Service, Settings } from '../shared/types';
 import type { Unfilled } from '../shared/generator';
 
 export interface Catalog {
@@ -17,7 +17,7 @@ export interface WeekendData {
   schedule: Schedule | null;
   issues: Issue[];
   cancelled: { id: number; cancelReason: string | null; updatedAt: string }[];
-  context: { otherConfirmed: ConfirmedWork[]; historyMissing: HistoryMissing; historyCounts: Record<number, number> };
+  context: { otherConfirmed: ConfirmedWork[]; historyMissing: HistoryMissing; historyCounts: Record<number, number>; occurrences?: Occurrence[] };
 }
 
 export interface GenerateResponse {
@@ -27,6 +27,9 @@ export interface GenerateResponse {
   exhaustive: boolean;
   issues: Issue[];
   existing: { id: number; status: string; version: number } | null;
+  basedOn?: string | null;
+  kept?: number;
+  changed?: number;
 }
 
 export interface ScheduleMeta {

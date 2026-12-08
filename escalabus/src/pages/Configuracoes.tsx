@@ -343,7 +343,7 @@ function WorkSettings() {
   const s = catalog!.settings;
   const [f, setF] = useState(() => ({
     regime: s.regime ?? '6x1', dailyHours: s.dailyHours ?? 6, shifts: s.shifts ?? [],
-    aiModel: s.aiModel ?? '', aiRules: s.aiRules ?? '', autoWeekly: !!s.autoWeekly,
+    aiModel: s.aiModel ?? '', aiRules: s.aiRules ?? '', autoWeekly: !!s.autoWeekly, weekendAlternation: !!s.weekendAlternation,
   }));
   const [dirty, setDirty] = useState(false);
   const set = (patch: Partial<typeof f>) => { setF((x) => ({ ...x, ...patch })); setDirty(true); };
@@ -365,7 +365,12 @@ function WorkSettings() {
           </button>
         ))}
       </div>
-      <p className="muted small">O sistema não escala ninguém além do limite de dias da semana (contando segunda a domingo, inclusive o fim de semana) e respeita as folgas fixas de cada pessoa (em Pessoas).</p>
+      <p className="muted small">O sistema não escala ninguém além do limite de dias da semana (contando segunda a domingo, inclusive o fim de semana) e respeita as folgas fixas de cada pessoa (em Pessoas). No 6x1, quem está na escala trabalha todos os dias úteis, salvo folga fixa, ausência ou sobra (em <b>Faltas e sobras</b>).</p>
+      <p className="muted small"><b>Gerar automaticamente</b> parte da última escala gerada: cada pessoa fica no mesmo serviço do mesmo dia. Só muda quem teve alteração nas regras (folga, turno, ausência, sobra, inativação) e as vagas novas.</p>
+      <label className="check" style={{ margin: '.4rem 0 .8rem' }}>
+        <input type="checkbox" checked={f.weekendAlternation} onChange={(e) => set({ weekendAlternation: e.target.checked })} />
+        Alternância no fim de semana: quem trabalhou num sábado não trabalha no sábado seguinte (idem domingo). Desligada, o fim de semana repete o anterior.
+      </label>
       <div className="form-grid two">
         <Field label="Jornada diária de referência (horas)" hint="Acima disso o sistema conta hora extra.">
           <input type="number" min={1} max={16} step={0.5} value={f.dailyHours} onChange={(e) => set({ dailyHours: Number(e.target.value) || 6 })} />
