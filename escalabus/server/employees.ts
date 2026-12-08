@@ -11,6 +11,7 @@ import { phoneProblem } from '../shared/whatsapp.js';
 import { serviceMinutes, sundayOf } from '../shared/time.js';
 import { publishedExtra, publishedExtras, sendPublishedFile } from './extras.js';
 import { loadWeek } from './week.js';
+import { sendPendingPush } from './push.js';
 
 /**
  * App dos funcionários (somente visualização). Contas e sessões ficam no schema real.
@@ -83,6 +84,7 @@ export function registerEmployeeRoutes(app: Express, db: Database, secure: (req:
     });
     if ('choose' in result) { res.json({ choose: result.choose }); return; }
     setCookie(req, res, result.token);
+    await sendPendingPush(db).catch(() => { /* push é opcional */ });
     res.status(201).json({ person: result.person });
   });
 

@@ -817,3 +817,14 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .mv-inline { display: inline-flex; gap: .3rem; font-size: .88rem; }
 .mv-every { width: 70px !important; min-height: 32px; padding: .2rem .4rem; display: inline-block; }
 @media (max-width: 600px) { .mv-day { grid-template-columns: minmax(0, 1fr); gap: .1rem; } }
+
+/* iPhone: campos com 16px para o Safari não dar zoom ao tocar */
+@media (max-width: 960px) {
+  input, select, textarea, .cell-input, .jss-name-input { font-size: 16px !important; }
+  /* barra inferior encostada no rodapé, sem sobra de espaço */
+  .tabbar { left: 0; right: 0; bottom: 0; height: auto; padding: .35rem .4rem calc(env(safe-area-inset-bottom) * .55 + .35rem); border-radius: 22px 22px 0 0; border-bottom: 0; }
+  .tab { padding: .25rem 0; }
+  .tab-fab { width: 54px; height: 54px; margin-top: -26px; }
+  .content { padding-bottom: calc(env(safe-area-inset-bottom) + 5.5rem); }
+  .toasts { bottom: calc(env(safe-area-inset-bottom) + 76px) !important; }
+}

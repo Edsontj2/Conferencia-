@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
+import { sendPendingPush } from '../server/push';
 import { createApp, prepareDatabase } from '../server/app';
 import { openDatabase, type Database } from '../server/db';
 import type { Entry } from '../shared/types';
@@ -75,6 +76,17 @@ describe('API', () => {
     const r = await post('/api/services', { weekday: 6, lineId: ids.l1, busId: ids.b1, startTime: '10:00', endTime: '12:00', shiftName: 'Manhã', active: true });
     expect(r.status).toBe(409);
     await post('/api/services', { weekday: 0, lineId: ids.l1, busId: ids.b1, startTime: '10:00', endTime: '12:00', shiftName: 'Manhã', active: true }).expect(201);
+  });
+
+  it('push: chave, assinatura e cada aviso enviado uma vez só', async () => {
+    const k = (await agent.get('/api/push/key').expect(200)).body.publicKey as string;
+    expect(k.length).toBeGreaterThan(40);
+    expect((await agent.get('/api/push/key').expect(200)).body.publicKey).toBe(k);
+    await post('/api/push/subscribe', { endpoint: 'https://127.0.0.1:1/push/abc', keys: { p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM', auth: 'tBHItJI5svbpez7KI4CCXg' } }).expect(200);
+    const first = await sendPendingPush(db);
+    expect(first.notices).toBeGreaterThan(0);
+    const again = await sendPendingPush(db);
+    expect(again.notices).toBe(0);
   });
 
   it('notificações: fim de semana sem escala, rascunho com vagas e faltas próximas', async () => {
