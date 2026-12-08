@@ -16,3 +16,7 @@ self.addEventListener('notificationclick', (event) => {
     return self.clients.openWindow(url);
   }));
 });
+/* Ao instalar esta versão, apaga as notificações repetidas deixadas pela versão anterior do app. */
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.registration.getNotifications().then((ns) => ns.forEach((n) => n.close())).catch(() => {}));
+});

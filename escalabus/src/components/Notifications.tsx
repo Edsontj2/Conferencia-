@@ -58,7 +58,10 @@ export function NotificationBell({ className, primary = false }: { className: st
 
   // mantém a assinatura de push sincronizada com o servidor (uma vez, num só sino)
   useEffect(() => {
-    if (!primary || !online || !canPush() || Notification.permission !== 'granted') return;
+    if (!primary || !canPush()) return;
+    // ao abrir o app, limpa as notificações já entregues (os avisos ficam no sino)
+    void navigator.serviceWorker.getRegistration().then((r) => r?.getNotifications()).then((ns) => ns?.forEach((n) => n.close())).catch(() => { /* ignora */ });
+    if (!online || Notification.permission !== 'granted') return;
     subscribePush().then(() => setPushOn(true)).catch(() => setPushOn(false));
   }, [primary, online]);
   useEffect(() => {
