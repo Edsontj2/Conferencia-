@@ -39,6 +39,8 @@ const ADD = [
   { to: '/servicos?novo=1', label: 'Serviço', hint: 'Novo horário', icon: Icon.clock, tone: 'blue' },
 ];
 
+const SB_AUTO = 'escalabus-sidebar-auto';
+
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; };
 const todayText = () => new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -47,6 +49,8 @@ export function Layout() {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [add, setAdd] = useState(false);
+  const [auto, setAuto] = useState(() => { try { return localStorage.getItem(SB_AUTO) === '1'; } catch { return false; } });
+  const toggleAuto = () => setAuto((v) => { try { localStorage.setItem(SB_AUTO, v ? '0' : '1'); } catch { /* sem armazenamento */ } return !v; });
   const loc = useLocation();
   const nav = useNavigate();
   useEffect(() => { setOpen(false); setAdd(false); }, [loc.pathname, loc.search]);
@@ -60,7 +64,7 @@ export function Layout() {
   };
 
   return (
-    <div className="app">
+    <div className={`app ${auto ? 'sb-auto' : ''}`}>
       <aside className={`sidebar no-print ${open ? 'open' : ''}`} aria-label="Menu principal">
         <div className="sb-brand">
           <Logo size={30} />
@@ -84,6 +88,9 @@ export function Layout() {
         <div className="sb-footer">
           {me?.mode === 'demo' && <div className="sb-demo">Modo demonstração</div>}
           <InstallButton />
+          <button className={`sb-link sb-autotoggle ${auto ? 'on' : ''}`} onClick={(e) => { toggleAuto(); e.currentTarget.blur(); }} role="switch" aria-checked={auto} title="Recolher a barra automaticamente (abre ao passar o mouse)">
+            <Icon.chevronLeft /><span>Recolher automaticamente</span><i className="sb-switch" aria-hidden="true" />
+          </button>
           <button className="sb-link sb-logout" onClick={() => void logout()} disabled={!online}><Icon.logout /><span>Sair</span></button>
         </div>
       </aside>
