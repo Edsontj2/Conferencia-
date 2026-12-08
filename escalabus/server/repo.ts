@@ -1,6 +1,6 @@
 import type { Q, Row } from './db.js';
 import { nowIso, toInt } from './db.js';
-import type { Bus, ConfirmedWork, Entry, Line, Person, Recipient, Schedule, Service, Settings } from '../shared/types.js';
+import type { Bus, ConfirmedWork, Entry, Line, Person, Recipient, Schedule, Service, Settings, ShiftDef } from '../shared/types.js';
 import { addDays, sundayOf } from '../shared/time.js';
 
 /* ---------- mapeamento linha do banco -> objeto ---------- */
@@ -10,11 +10,15 @@ const n = (v: unknown) => (v == null ? null : Number(v));
 export const mapPerson = (r: Row): Person => ({
   id: Number(r.id), name: r.name as string, role: r.role as Person['role'], shiftName: r.shift_name as string,
   availStart: r.avail_start as string, availEnd: r.avail_end as string, whatsapp: (r.whatsapp as string) || null, active: b(r.active),
+  cargo: (r.cargo as string) ?? '',
+  daysOff: String(r.days_off ?? '').split(',').filter((x) => x !== '').map(Number).filter((x) => x >= 0 && x <= 6),
+  quinzena: b(r.quinzena), quinzenaUntil: (r.quinzena_until as string) || null,
+  prefAmServiceId: n(r.pref_am_service_id), prefPmServiceId: n(r.pref_pm_service_id),
 });
 export const mapLine = (r: Row): Line => ({ id: Number(r.id), code: r.code as string, description: (r.description as string) || null, active: b(r.active) });
 export const mapBus = (r: Row): Bus => ({ id: Number(r.id), fleetNumber: r.fleet_number as string, plate: r.plate as string, active: b(r.active) });
 export const mapService = (r: Row): Service => ({
-  id: Number(r.id), weekday: Number(r.weekday) as 0 | 6, lineId: Number(r.line_id), busId: n(r.bus_id),
+  id: Number(r.id), weekday: Number(r.weekday) as Service['weekday'], code: (r.code as string) ?? '', lineId: Number(r.line_id), busId: n(r.bus_id),
   startTime: r.start_time as string, endTime: r.end_time as string, shiftName: r.shift_name as string, active: b(r.active),
 });
 export const mapRecipient = (r: Row): Recipient => ({ id: Number(r.id), name: r.name as string, phone: r.phone as string });
@@ -34,7 +38,11 @@ export const listBuses = async (q: Q) => (await q('SELECT * FROM buses ORDER BY 
 export const listServices = async (q: Q) => (await q('SELECT * FROM services ORDER BY weekday DESC, start_time, id')).map(mapService);
 export const listRecipients = async (q: Q) => (await q('SELECT * FROM recipients ORDER BY lower(name), id')).map(mapRecipient);
 
-export const DEFAULT_SETTINGS: Settings = { companyName: 'Minha Empresa de Ônibus', maxServicesPerDay: 1, allowBothDays: false, allowOutsideShift: true };
+export const DEFAULT_SHIFTS: ShiftDef[] = [{ name: 'Manhã', start: '05:00', end: '18:00' }, { name: 'Tarde', start: '10:00', end: '00:00' }];
+export const DEFAULT_SETTINGS: Settings = {
+  companyName: 'Minha Empresa de Ônibus', maxServicesPerDay: 1, allowBothDays: false, allowOutsideShift: true,
+  regime: '6x1', dailyHours: 6, shifts: DEFAULT_SHIFTS, aiModel: 'gpt-5.4-mini', aiRules: '', autoWeekly: false,
+};
 
 export async function getSettings(q: Q): Promise<Settings> {
   const rows = await q<{ key: string; value: string }>('SELECT key, value FROM settings');
@@ -44,6 +52,12 @@ export async function getSettings(q: Q): Promise<Settings> {
     if (r.key === 'maxServicesPerDay') s.maxServicesPerDay = Math.max(1, Number(r.value) || 1);
     if (r.key === 'allowBothDays') s.allowBothDays = r.value === 'true';
     if (r.key === 'allowOutsideShift') s.allowOutsideShift = r.value !== 'false';
+    if (r.key === 'regime' && (r.value === '6x1' || r.value === '5x2')) s.regime = r.value;
+    if (r.key === 'dailyHours') s.dailyHours = Math.min(24, Math.max(1, Number(r.value) || 6));
+    if (r.key === 'shifts') { try { const v = JSON.parse(r.value); if (Array.isArray(v) && v.length) s.shifts = v; } catch { /* mantém o padrão */ } }
+    if (r.key === 'aiModel' && r.value) s.aiModel = r.value;
+    if (r.key === 'aiRules') s.aiRules = r.value;
+    if (r.key === 'autoWeekly') s.autoWeekly = r.value === 'true';
   }
   return s;
 }
@@ -54,6 +68,12 @@ export async function saveSettings(q: Q, s: Settings) {
   await q(sql, ['maxServicesPerDay', String(s.maxServicesPerDay)]);
   await q(sql, ['allowBothDays', s.allowBothDays ? 'true' : 'false']);
   await q(sql, ['allowOutsideShift', s.allowOutsideShift === false ? 'false' : 'true']);
+  if (s.regime) await q(sql, ['regime', s.regime]);
+  if (s.dailyHours) await q(sql, ['dailyHours', String(s.dailyHours)]);
+  if (s.shifts) await q(sql, ['shifts', JSON.stringify(s.shifts)]);
+  if (s.aiModel != null) await q(sql, ['aiModel', s.aiModel]);
+  if (s.aiRules != null) await q(sql, ['aiRules', s.aiRules]);
+  if (s.autoWeekly != null) await q(sql, ['autoWeekly', s.autoWeekly ? 'true' : 'false']);
 }
 
 /** Quantas vezes o id aparece em escalas (qualquer status) – usado para impedir exclusão que prejudique o histórico. */

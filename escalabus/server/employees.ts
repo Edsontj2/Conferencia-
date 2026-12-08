@@ -10,6 +10,7 @@ import { findNameMatches, normalizeBrPhone, pickPerson } from '../shared/names.j
 import { phoneProblem } from '../shared/whatsapp.js';
 import { serviceMinutes, sundayOf } from '../shared/time.js';
 import { publishedExtra, publishedExtras, sendPublishedFile } from './extras.js';
+import { loadWeek } from './week.js';
 
 /**
  * App dos funcionários (somente visualização). Contas e sessões ficam no schema real.
@@ -153,7 +154,20 @@ export function registerEmployeeRoutes(app: Express, db: Database, secure: (req:
          WHERE s.status = 'confirmada' AND (e.driver_id = ? OR e.conductor_id = ?)`, [pid, pid]));
       for (const e of es) mins.set(Number(e.schedule_id), (mins.get(Number(e.schedule_id)) ?? 0) + serviceMinutes(e.start_time, e.end_time));
     }
+    // escalas semanais confirmadas (segunda a sexta)
+    const weeks = await real(async (q) => {
+      const ws = await q<{ id: number; monday: string }>("SELECT id, monday FROM week_schedules WHERE status = 'confirmada' ORDER BY monday DESC LIMIT 30");
+      const es = pid == null ? [] : await q<{ schedule_id: number; start_time: string; end_time: string }>(
+        `SELECT e.schedule_id, e.start_time, e.end_time FROM week_entries e JOIN week_schedules s ON s.id = e.schedule_id
+         WHERE s.status = 'confirmada' AND (e.driver_id = ? OR e.conductor_id = ?)`, [pid, pid]);
+      return ws.map((w) => {
+        const mine = es.filter((e) => Number(e.schedule_id) === Number(w.id));
+        return { kind: 'semana' as const, id: Number(w.id), date: w.monday, monday: w.monday, mine: mine.length,
+          minutes: mine.reduce((t, e) => t + serviceMinutes(e.start_time, e.end_time), 0) };
+      });
+    });
     const items = [
+      ...weeks,
       ...rows.map((r) => ({ kind: 'fds' as const, id: Number(r.id), date: r.saturday, saturday: r.saturday, sunday: sundayOf(r.saturday), mine: Number(r.mine), minutes: mins.get(Number(r.id)) ?? 0 })),
       ...extras.map((x) => ({ kind: 'avulsa' as const, ...x })),
     ].sort((a, b) => b.date.localeCompare(a.date));
@@ -161,6 +175,11 @@ export function registerEmployeeRoutes(app: Express, db: Database, secure: (req:
   });
 
   /** Escala avulsa/importada publicada (ex.: escala de eleição), com os arquivos originais. */
+  app.get('/api/func/week/:id', auth, async (req, res) => {
+    const w = await real((q) => loadWeek(q, Number(req.params.id)));
+    if (!w || w.status !== 'confirmada') throw new HttpError(404, 'Escala não encontrada.');
+    res.json(w);
+  });
   app.get('/api/func/extras/:id', auth, async (req, res) => {
     res.json(await real((q) => publishedExtra(q, Number(req.params.id))));
   });

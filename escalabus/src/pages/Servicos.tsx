@@ -5,7 +5,7 @@ import { Icon } from '../components/Icons';
 import { IconAction, PageHeader } from '../components/PageHeader';
 import { ActiveBadge, Empty, Field } from '../components/ui';
 import { SimpleForm } from './Linhas';
-import type { Service } from '../../shared/types';
+import { SERVICE_DAY_LABEL, type Service } from '../../shared/types';
 import { serviceBusConflicts } from '../../shared/rules';
 import { crossesMidnight } from '../../shared/time';
 
@@ -13,7 +13,7 @@ type Form = Omit<Service, 'id' | 'lineId' | 'busId'> & { id?: number; lineId: nu
 
 export function ServicosPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
-  const [day, setDay] = useState<'' | '6' | '0'>('');
+  const [day, setDay] = useState<string>('util');
   const [lineF, setLineF] = useState('');
   const [status, setStatus] = useState('ativos');
   const [edit, setEdit] = useState<Form | null>(null);
@@ -21,7 +21,7 @@ export function ServicosPage() {
   const lines = useMemo(() => new Map((catalog?.lines ?? []).map((l) => [l.id, l])), [catalog]);
   const buses = useMemo(() => new Map((catalog?.buses ?? []).map((b) => [b.id, b])), [catalog]);
   const list = useMemo(() => (catalog?.services ?? []).filter((s) =>
-    (!day || String(s.weekday) === day) && (!lineF || String(s.lineId) === lineF) && (status === 'todos' || (status === 'ativos') === s.active),
+    (!day || (day === 'util' ? s.weekday !== 0 && s.weekday !== 6 : day === 'fds' ? s.weekday === 0 || s.weekday === 6 : String(s.weekday) === day)) && (!lineF || String(s.lineId) === lineF) && (status === 'todos' || (status === 'ativos') === s.active),
   ), [catalog, day, lineF, status]);
   if (!catalog) return <p>Carregando…</p>;
 
@@ -32,32 +32,43 @@ export function ServicosPage() {
     const c = serviceBusConflicts([...others, cand]).find(([a, b]) => a.id === cand.id || b.id === cand.id);
     if (!c) return null;
     const o = c[0].id === cand.id ? c[1] : c[0];
-    return `Este carro já está em outro serviço ativo com horário sobreposto: ${o.weekday === 6 ? 'sábado' : 'domingo'} ${o.startTime}–${o.endTime}.`;
+    return `Este carro já está em outro serviço ativo com horário sobreposto: ${SERVICE_DAY_LABEL[o.weekday]} ${o.startTime}–${o.endTime}.`;
   };
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     try { await fn(); toast(ok); await reloadCatalog(); } catch (e) { toast((e as Error).message, 'err'); }
   };
-  const payload = (s: Form | Service) => ({ weekday: s.weekday, lineId: Number(s.lineId), busId: s.busId === '' || s.busId == null ? null : Number(s.busId), startTime: s.startTime, endTime: s.endTime, shiftName: s.shiftName, active: s.active });
+  const payload = (s: Form | Service) => ({ weekday: s.weekday, code: s.code ?? '', lineId: Number(s.lineId), busId: s.busId === '' || s.busId == null ? null : Number(s.busId), startTime: s.startTime, endTime: s.endTime, shiftName: s.shiftName, active: s.active });
+  const weekCount = catalog.services.filter((s) => s.weekday !== 0 && s.weekday !== 6).length;
+  const copySaturday = () => {
+    if (!confirm('Copiar os serviços ativos de SÁBADO como serviços de DIAS ÚTEIS (segunda a sexta)? Depois ajuste o que for diferente.')) return;
+    void act(() => send('POST', '/api/services/copy', { from: 6, to: 8 }), 'Serviços copiados para os dias úteis.');
+  };
 
   return (
     <div>
-      <PageHeader title="Serviços do Fim de Semana" subtitle="Cada serviço é uma vaga (motorista + cobrador) e serve de modelo para todos os fins de semana"
-        right={<button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ weekday: 6, lineId: '', busId: null, startTime: '05:00', endTime: '11:00', shiftName: '', active: true })}><Icon.plus /> Novo Serviço</button>} />
+      <PageHeader title="Serviços" subtitle="Cada serviço é uma vaga (motorista + cobrador) e serve de modelo para as escalas da semana e do fim de semana"
+        right={<>
+          {weekCount === 0 && <button className="btn" disabled={!online} onClick={copySaturday}>Copiar sábado → dias úteis</button>}
+          <button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ weekday: 8, code: '', lineId: '', busId: null, startTime: '05:00', endTime: '11:00', shiftName: '', active: true })}><Icon.plus /> Novo Serviço</button>
+        </>} />
       <div className="filters">
-        <select value={day} onChange={(e) => setDay(e.target.value as typeof day)} aria-label="Dia"><option value="">Sábado e domingo</option><option value="6">Sábado</option><option value="0">Domingo</option></select>
+        <select value={day} onChange={(e) => setDay(e.target.value)} aria-label="Dia">
+          <option value="util">Dias úteis (semana)</option><option value="fds">Fim de semana</option><option value="">Todos</option>
+          {[8, 1, 2, 3, 4, 5, 6, 0].map((d) => <option key={d} value={String(d)}>{SERVICE_DAY_LABEL[d]}</option>)}
+        </select>
         <select value={lineF} onChange={(e) => setLineF(e.target.value)} aria-label="Linha"><option value="">Todas as linhas</option>{catalog.lines.map((l) => <option key={l.id} value={l.id}>{l.code}</option>)}</select>
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Situação"><option value="ativos">Ativos</option><option value="inativos">Inativos</option><option value="todos">Todos</option></select>
         <span className="muted">{list.length} serviço(s)</span>
       </div>
       {list.length === 0 ? <Empty>Nenhum serviço. Cadastre linhas e ônibus e depois os serviços de sábado e domingo.</Empty> : (
         <div className="table-wrap"><table className="table">
-          <thead><tr><th>Dia</th><th>Turno</th><th>Saída</th><th>Rendição</th><th>Linha</th><th>Carro</th><th>Situação</th><th className="c">Ações</th></tr></thead>
+          <thead><tr><th>Dia</th><th>Nº</th><th>Turno</th><th>Saída</th><th>Rendição</th><th>Linha</th><th>Carro</th><th>Situação</th><th className="c">Ações</th></tr></thead>
           <tbody>{list.map((s) => {
             const l = lines.get(s.lineId), b = s.busId == null ? undefined : buses.get(s.busId);
             return (
               <tr key={s.id} className={s.active ? '' : 'row-off'}>
-                <td>{s.weekday === 6 ? 'Sábado' : 'Domingo'}</td><td>{s.shiftName}</td><td>{s.startTime}</td>
+                <td>{SERVICE_DAY_LABEL[s.weekday]}</td><td>{s.code || ''}</td><td>{s.shiftName}</td><td>{s.startTime}</td>
                 <td className="nowrap">{s.endTime}{crossesMidnight(s.startTime, s.endTime) ? ' (+1)' : ''}</td>
                 <td>{l?.code}{l && !l.active ? ' (inativa)' : ''}</td>
                 <td>{b ? b.fleetNumber : <span className="muted">a definir</span>}{b && !b.active ? ' (inativo)' : ''}</td>
@@ -83,7 +94,10 @@ export function ServicosPage() {
           if (edit.id) await send('PUT', `/api/services/${edit.id}`, payload(edit)); else await send('POST', '/api/services', payload(edit));
           toast('Serviço salvo.'); setEdit(null); await reloadCatalog();
         }}>
-          <Field label="Dia da semana"><select value={edit.weekday} onChange={(e) => setEdit({ ...edit, weekday: Number(e.target.value) as 0 | 6 })}><option value={6}>Sábado</option><option value={0}>Domingo</option></select></Field>
+          <Field label="Dia da semana"><select value={edit.weekday} onChange={(e) => setEdit({ ...edit, weekday: Number(e.target.value) as Service['weekday'] })}>
+            {[8, 1, 2, 3, 4, 5, 6, 0].map((d) => <option key={d} value={d}>{SERVICE_DAY_LABEL[d]}</option>)}
+          </select></Field>
+          <Field label="Número do serviço (opcional)" hint="Número/tabela usado na folha (SEQ)."><input value={edit.code ?? ''} onChange={(e) => setEdit({ ...edit, code: e.target.value })} maxLength={20} /></Field>
           <Field label="Linha"><select value={edit.lineId} onChange={(e) => setEdit({ ...edit, lineId: e.target.value ? Number(e.target.value) : '' })}>
             <option value="">Selecione…</option>
             {catalog.lines.filter((l) => l.active || l.id === edit.lineId).map((l) => <option key={l.id} value={l.id}>{l.code}{l.description ? ` – ${l.description}` : ''}</option>)}

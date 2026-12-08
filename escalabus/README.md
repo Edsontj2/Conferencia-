@@ -85,6 +85,8 @@ Todos os dispositivos que acessam o **mesmo servidor** veem os mesmos dados.
    * `DATABASE_URL` = string do *Transaction pooler* do Supabase;
    * `ADMIN_USERNAME` = `admin` (ou outro);
    * `ADMIN_PASSWORD` = senha do primeiro acesso (mín. 8 caracteres; só é usada se ainda não houver administrador — depois troque em Configurações);
+   * `OPENAI_API_KEY` (opcional) = chave da OpenAI para o **Assistente de escalas** (pedidos em português que montam/ajustam a escala da semana). O modelo é escolhido em Configurações (padrão `gpt-5.4-mini`);
+   * `CRON_SECRET` (opcional) = um texto aleatório longo; ativa a rotina da Vercel que monta a escala da semana toda **segunda-feira às 6h** (ligar em Configurações → "Montar automaticamente");
    * `ANTHROPIC_API_KEY` (opcional) = chave da API da Anthropic (Claude) para o botão **Ler tabela** das *Escalas importadas* (lê fotos e PDFs de escalas). Sem ela, a escala importada é preenchida colando do Excel ou digitando.
 4. **Deploy.** O endereço `https://<projeto>.vercel.app` já tem HTTPS: dá para instalar como app no celular e usar offline.
 
@@ -145,6 +147,10 @@ Com **nginx**, use `proxy_pass http://127.0.0.1:3000;` e `proxy_set_header X-For
 **Backup:** exportação JSON em Configurações; no banco local, copie a pasta `DATA_DIR` com o serviço parado. Antes de cada importação o app guarda uma cópia dos dados anteriores na tabela `backup_snapshots`.
 
 ---
+
+### Escala da semana (segunda a sexta)
+
+Menu **Escala da semana**: planilha no estilo do Excel, com uma aba por dia (copiar/colar do Excel, arrastar para preencher, desfazer/refazer, inserir/excluir linhas, ordenar, filtrar, procurar, Ctrl+S). **Gerar automaticamente** monta a semana com as regras: regime **6x1 ou 5x2** (chave em Configurações, contando segunda a domingo com o fim de semana), **folgas fixas** de cada pessoa, **quinzena** (jornada dupla manhã + tarde nos serviços preferenciais), turno de cada pessoa e continuidade (a mesma pessoa no mesmo serviço a semana toda). O **Assistente** (OpenAI) recebe pedidos como "o fulano entra às 6h no .6" e aplica mesmo fora do turno da pessoa. **Imagem do dia / da semana** baixa a escala em PNG no formato da folha. O **Dashboard** mostra horas por pessoa, hora extra (acima da jornada de referência), vagas e quem está sem escala. Linhas e horários podem ser importados do **GTFS do GDF** (arquivo .zip baixado do portal de dados abertos) em Linhas → Importar do GTFS.
 
 ### Escalas importadas (foto, PDF ou planilha)
 

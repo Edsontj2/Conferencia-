@@ -4,10 +4,12 @@ import { nowIso } from './db.js';
 import { isSaturday, isValidDate, isValidHM, sundayOf } from '../shared/time.js';
 
 /** Tabelas de dados incluídas no backup (usuários e sessões ficam de fora: não exportamos segredos). */
-export const BACKUP_TABLES = ['settings', 'people', 'lines', 'buses', 'services', 'recipients', 'schedules', 'schedule_entries', 'schedule_audit'] as const;
+export const BACKUP_TABLES = ['settings', 'people', 'lines', 'line_times', 'buses', 'services', 'recipients', 'schedules', 'schedule_entries', 'schedule_audit', 'week_schedules', 'week_entries'] as const;
+/** Tabelas que backups antigos não têm (importadas vazias). */
+const OPTIONAL_TABLES = new Set<string>(['line_times', 'week_schedules', 'week_entries']);
 export const BACKUP_FORMAT = 1;
 
-const ORDER: Record<string, string> = { settings: 'key', schedule_entries: 'schedule_id, position' };
+const ORDER: Record<string, string> = { settings: 'key', schedule_entries: 'schedule_id, position', week_entries: 'schedule_id, position' };
 
 export async function exportBackup(q: Q, mode: string) {
   const tables: Record<string, unknown[]> = {};
@@ -24,10 +26,15 @@ const nid = id.nullable();
 
 const schemas = {
   settings: z.object({ key: z.string(), value: z.string() }),
-  people: z.object({ id, name: z.string().min(1), role: z.enum(['motorista', 'cobrador']), shift_name: z.string(), avail_start: hm, avail_end: hm, whatsapp: z.string().nullable(), active: bool01, created_at: ts, updated_at: ts }),
+  people: z.object({ id, name: z.string().min(1), role: z.enum(['motorista', 'cobrador']), shift_name: z.string(), avail_start: hm, avail_end: hm, whatsapp: z.string().nullable(), active: bool01, created_at: ts, updated_at: ts,
+    cargo: z.string().default(''), days_off: z.string().default(''), quinzena: bool01.default(0), quinzena_until: z.string().nullable().default(null),
+    pref_am_service_id: nid.default(null), pref_pm_service_id: nid.default(null) }),
+  line_times: z.object({ id, line_id: id, day_type: z.enum(['util', 'sabado', 'domingo']), time: hm, direction: z.string().default(''), source: z.string().default('manual') }),
+  week_schedules: z.object({ id, monday: date, status: z.enum(['rascunho', 'confirmada', 'cancelada']), version: z.number().int(), source: z.string().default('manual'), notes: z.string().nullable(), created_at: ts, updated_at: ts, updated_by: z.string().nullable().default(null), confirmed_at: z.string().nullable(), cancelled_at: z.string().nullable() }),
+  week_entries: z.object({ uid: z.string().min(1), schedule_id: id, position: z.number().int(), date, service_id: nid, seq: z.string(), line_code: z.string(), bus_fleet: z.string(), start_time: z.string(), end_time: z.string(), shift_name: z.string(), driver_id: nid, driver_name: z.string(), conductor_id: nid, conductor_name: z.string(), pinned: bool01, note: z.string() }),
   lines: z.object({ id, code: z.string().min(1), description: z.string().nullable(), active: bool01, created_at: ts, updated_at: ts }),
   buses: z.object({ id, fleet_number: z.string().min(1), plate: z.string(), active: bool01, created_at: ts, updated_at: ts }),
-  services: z.object({ id, weekday: z.union([z.literal(0), z.literal(6)]), line_id: id, bus_id: nid, start_time: hm, end_time: hm, shift_name: z.string(), active: bool01, created_at: ts, updated_at: ts }),
+  services: z.object({ id, weekday: z.number().int().min(0).max(8), code: z.string().default(''), line_id: id, bus_id: nid, start_time: hm, end_time: hm, shift_name: z.string(), active: bool01, created_at: ts, updated_at: ts }),
   recipients: z.object({ id, name: z.string().min(1), phone: z.string().min(1), created_at: ts }),
   schedules: z.object({ id, saturday: date.refine(isSaturday, 'deve ser sábado'), status: z.enum(['rascunho', 'confirmada', 'cancelada']), version: z.number().int(), notes: z.string().nullable(), created_at: ts, updated_at: ts, confirmed_at: z.string().nullable(), cancelled_at: z.string().nullable(), cancel_reason: z.string().nullable() }),
   schedule_entries: z.object({ uid: z.string().min(1), schedule_id: id, position: z.number().int(), date, service_id: nid, line_id: nid, line_code: z.string(), line_description: z.string().nullable(), bus_id: nid, bus_fleet: z.string(), bus_plate: z.string(), start_time: hm, end_time: hm, shift_name: z.string(), driver_id: nid, driver_name: z.string(), conductor_id: nid, conductor_name: z.string() }),
@@ -52,7 +59,7 @@ export function validateBackup(data: unknown): BackupCheck {
   if (d.format !== BACKUP_FORMAT) errors.push(`Versão de backup não suportada (${d.format ?? '?'}).`);
   if (!d.tables || typeof d.tables !== 'object') return { ok: false, errors: [...errors, 'Seção "tables" ausente.'], counts };
   for (const t of BACKUP_TABLES) {
-    const rows = d.tables[t];
+    const rows = d.tables[t] ?? (OPTIONAL_TABLES.has(t) ? [] : undefined);
     if (!Array.isArray(rows)) { errors.push(`Tabela ${t} ausente.`); continue; }
     counts[t] = rows.length;
     rows.forEach((r, i) => {
@@ -106,7 +113,8 @@ export async function importBackup(q: Q, data: unknown, mode: string): Promise<{
   for (const t of [...BACKUP_TABLES].reverse()) await q(`DELETE FROM ${t}`);
   for (const t of BACKUP_TABLES) {
     const cols = Object.keys(schemas[t].shape);
-    const rows = T[t];
+    const schema = schemas[t] as z.ZodType<Record<string, unknown>>;
+    const rows = (T[t] ?? []).map((r) => schema.parse(r));
     for (let i = 0; i < rows.length; i += 200) {
       const chunk = rows.slice(i, i + 200);
       const params: unknown[] = [];

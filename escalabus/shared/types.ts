@@ -1,7 +1,11 @@
 export type Role = 'motorista' | 'cobrador';
 export type AssignRole = 'driver' | 'conductor';
 export type ScheduleStatus = 'rascunho' | 'confirmada' | 'cancelada';
-export type Weekday = 0 | 6; // 0 = domingo, 6 = sábado
+export type Weekday = 0 | 6; // 0 = domingo, 6 = sábado (escala de fim de semana)
+/** Dia do serviço-modelo: 0 domingo … 6 sábado; 8 = todos os dias úteis (segunda a sexta). */
+export type ServiceDay = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 8;
+export const WEEKDAYS_ALL = 8;
+export type Regime = '6x1' | '5x2';
 
 export interface Person {
   id: number;
@@ -12,7 +16,19 @@ export interface Person {
   availEnd: string; // HH:MM (pode ser menor que o início: atravessa a meia-noite)
   whatsapp: string | null;
   active: boolean;
+  /** Cargo/função descritivo (ex.: Motorista, Cobrador, Folguista). */
+  cargo?: string;
+  /** Folgas fixas: dias da semana (0 domingo … 6 sábado). */
+  daysOff?: number[];
+  /** Quinzena: trabalha de segunda a sexta em jornada dupla (manhã + tarde) nos serviços preferenciais. */
+  quinzena?: boolean;
+  /** Último dia da quinzena (AAAA-MM-DD); vazio = sem data final. */
+  quinzenaUntil?: string | null;
+  prefAmServiceId?: number | null;
+  prefPmServiceId?: number | null;
 }
+
+export interface ShiftDef { name: string; start: string; end: string }
 
 export interface Line {
   id: number;
@@ -30,7 +46,9 @@ export interface Bus {
 
 export interface Service {
   id: number;
-  weekday: Weekday;
+  weekday: ServiceDay;
+  /** Número do serviço/tabela (ex.: 10). */
+  code?: string;
   lineId: number;
   busId: number | null; // null = carro a definir
   startTime: string;
@@ -52,6 +70,18 @@ export interface Settings {
   allowBothDays?: boolean;
   /** Completa as vagas com pessoas fora do próprio turno (dobra) quando faltar gente; vira aviso, não bloqueio. */
   allowOutsideShift?: boolean;
+  /** Regime de trabalho: 6x1 (6 dias, 1 folga) ou 5x2 (5 dias, 2 folgas). */
+  regime?: Regime;
+  /** Jornada diária de referência em horas (acima disso conta hora extra). */
+  dailyHours?: number;
+  /** Turnos configuráveis (nome e janela de horário). */
+  shifts?: ShiftDef[];
+  /** Modelo da OpenAI usado pelo assistente. */
+  aiModel?: string;
+  /** Instruções permanentes do assistente (usadas também na escala automática de segunda-feira). */
+  aiRules?: string;
+  /** Gera automaticamente a escala da semana toda segunda-feira. */
+  autoWeekly?: boolean;
 }
 
 /**
@@ -121,3 +151,54 @@ export const STATUS_LABEL: Record<ScheduleStatus, string> = {
   cancelada: 'Cancelada',
 };
 export const roleOf = (r: AssignRole): Role => (r === 'driver' ? 'motorista' : 'cobrador');
+
+/* ---------- Escala semanal (segunda a sexta) ---------- */
+export interface WeekEntry {
+  id: string;
+  date: string;
+  serviceId: number | null;
+  seq: string;
+  lineCode: string;
+  busFleet: string;
+  startTime: string;
+  endTime: string;
+  shiftName: string;
+  driverId: number | null;
+  driverName: string;
+  conductorId: number | null;
+  conductorName: string;
+  /** Fixado pelo usuário/assistente: o gerador não muda e regras de turno viram só aviso. */
+  pinned?: boolean;
+  note?: string;
+}
+
+export interface WeekSchedule {
+  id: number;
+  monday: string;
+  status: ScheduleStatus;
+  version: number;
+  source: string;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy: string | null;
+  confirmedAt: string | null;
+  entries: WeekEntry[];
+}
+
+/** Pedido de fixação (do usuário ou do assistente): pessoa X no serviço/linha/horário Y nos dias Z. */
+export interface WeekPin {
+  personId: number;
+  role?: AssignRole;
+  dates: string[];
+  serviceId?: number | null;
+  lineCode?: string;
+  startTime?: string;
+  endTime?: string;
+}
+
+export const SERVICE_DAY_LABEL: Record<number, string> = {
+  0: 'Domingo', 1: 'Segunda', 2: 'Terça', 3: 'Quarta', 4: 'Quinta', 5: 'Sexta', 6: 'Sábado', 8: 'Dias úteis (seg–sex)',
+};
+/** O serviço-modelo vale para este dia da semana? */
+export const serviceRunsOn = (weekday: number, wd: number) => weekday === wd || (weekday === 8 && wd >= 1 && wd <= 5);

@@ -25,7 +25,7 @@ export function ConfiguracoesPage() {
 
   const saveSettings = async () => {
     try {
-      await send('PUT', '/api/settings', { companyName: (company ?? s.companyName).trim(), maxServicesPerDay: limit ?? s.maxServicesPerDay, allowBothDays: both ?? !!s.allowBothDays, allowOutsideShift: outside ?? s.allowOutsideShift !== false });
+      await send('PUT', '/api/settings', { ...s, companyName: (company ?? s.companyName).trim(), maxServicesPerDay: limit ?? s.maxServicesPerDay, allowBothDays: both ?? !!s.allowBothDays, allowOutsideShift: outside ?? s.allowOutsideShift !== false });
       toast('Configurações salvas.'); setCompany(null); setLimit(null); setBoth(null); setOutside(null); await reloadCatalog();
     } catch (e) { toast((e as Error).message, 'err'); }
   };
@@ -42,7 +42,8 @@ export function ConfiguracoesPage() {
 
   return (
     <div>
-      <PageHeader title="Configurações" subtitle="Empresa, usuários e acessos, WhatsApp, backup e senha" />
+      <PageHeader title="Configurações" subtitle="Regime de trabalho, turnos, assistente, empresa, usuários, WhatsApp, backup e senha" />
+      <WorkSettings />
 
       <section className="card">
         <h2>Geral</h2>
@@ -332,6 +333,74 @@ function EmployeesSection() {
           <Field label="Nova senha (mín. 6)"><input type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" /></Field>
         </Modal>
       )}
+    </section>
+  );
+}
+
+/** Regime 6x1/5x2, jornada, turnos e assistente. */
+function WorkSettings() {
+  const { catalog, reloadCatalog, toast, online } = useApp();
+  const s = catalog!.settings;
+  const [f, setF] = useState(() => ({
+    regime: s.regime ?? '6x1', dailyHours: s.dailyHours ?? 6, shifts: s.shifts ?? [],
+    aiModel: s.aiModel ?? '', aiRules: s.aiRules ?? '', autoWeekly: !!s.autoWeekly,
+  }));
+  const [dirty, setDirty] = useState(false);
+  const set = (patch: Partial<typeof f>) => { setF((x) => ({ ...x, ...patch })); setDirty(true); };
+  const setShift = (i: number, patch: Partial<{ name: string; start: string; end: string }>) =>
+    set({ shifts: f.shifts.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
+  const save = async () => {
+    try {
+      await send('PUT', '/api/settings', { ...s, ...f, shifts: f.shifts.filter((x) => x.name.trim()) });
+      toast('Configurações salvas.'); setDirty(false); await reloadCatalog();
+    } catch (e) { toast((e as Error).message, 'err'); }
+  };
+  return (
+    <section className="card">
+      <h2>Regime de trabalho e turnos</h2>
+      <div className="regime-switch" role="radiogroup" aria-label="Regime">
+        {(['6x1', '5x2'] as const).map((r) => (
+          <button key={r} role="radio" aria-checked={f.regime === r} className={f.regime === r ? 'on' : ''} onClick={() => set({ regime: r })}>
+            <strong>{r}</strong><span>{r === '6x1' ? '6 dias de trabalho, 1 folga' : '5 dias de trabalho, 2 folgas'}</span>
+          </button>
+        ))}
+      </div>
+      <p className="muted small">O sistema não escala ninguém além do limite de dias da semana (contando segunda a domingo, inclusive o fim de semana) e respeita as folgas fixas de cada pessoa (em Pessoas).</p>
+      <div className="form-grid two">
+        <Field label="Jornada diária de referência (horas)" hint="Acima disso o sistema conta hora extra.">
+          <input type="number" min={1} max={16} step={0.5} value={f.dailyHours} onChange={(e) => set({ dailyHours: Number(e.target.value) || 6 })} />
+        </Field>
+      </div>
+      <h3 style={{ marginTop: '1rem' }}>Turnos</h3>
+      <p className="muted small">Janela de horário de cada turno. Ao escolher o turno de uma pessoa, a disponibilidade dela é preenchida com esta janela.</p>
+      <div className="shift-grid">
+        {f.shifts.map((x, i) => (
+          <div key={i} className="shift-row">
+            <input value={x.name} onChange={(e) => setShift(i, { name: e.target.value })} placeholder="Nome (ex.: Manhã)" />
+            <input type="time" value={x.start} onChange={(e) => setShift(i, { start: e.target.value })} />
+            <span>até</span>
+            <input type="time" value={x.end} onChange={(e) => setShift(i, { end: e.target.value })} />
+            <button className="btn btn-sm btn-danger-ghost" disabled={f.shifts.length <= 1} onClick={() => set({ shifts: f.shifts.filter((_, k) => k !== i) })}>Remover</button>
+          </div>
+        ))}
+        <button className="btn btn-sm" disabled={f.shifts.length >= 8} onClick={() => set({ shifts: [...f.shifts, { name: '', start: '05:00', end: '13:00' }] })}>+ Turno</button>
+      </div>
+
+      <h3 style={{ marginTop: '1.2rem' }}>Assistente (OpenAI)</h3>
+      <div className="form-grid two">
+        <Field label="Modelo da OpenAI" hint="Padrão gpt-5.4-mini. Use um modelo disponível na conta da empresa.">
+          <input value={f.aiModel} onChange={(e) => set({ aiModel: e.target.value })} placeholder="gpt-5.4-mini" />
+        </Field>
+      </div>
+      <Field label="Instruções permanentes" hint="Regras da empresa que o assistente segue sempre (também na escala automática de segunda-feira).">
+        <textarea rows={4} value={f.aiRules} onChange={(e) => set({ aiRules: e.target.value })}
+          placeholder={'Ex.: O João Benedito sempre faz a linha 0.783 das 05:00.\nNinguém do turno da tarde entra antes das 10h, exceto quinzena.'} />
+      </Field>
+      <label className="check" style={{ margin: '.8rem 0' }}>
+        <input type="checkbox" checked={f.autoWeekly} onChange={(e) => set({ autoWeekly: e.target.checked })} />
+        Montar automaticamente a escala da semana toda <b>segunda-feira às 6h</b> (fica como rascunho para revisar e baixar a imagem)
+      </label>
+      <button className="btn btn-primary" disabled={!online || !dirty} onClick={() => void save()}>Salvar</button>
     </section>
   );
 }

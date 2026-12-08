@@ -9,7 +9,8 @@ import { fmtDateTime } from './ui';
 interface NavItem { to: string; label: string; icon: () => ReactNode; end?: boolean }
 const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: Icon.home, end: true },
-  { to: '/escala', label: 'Escalas', icon: Icon.calendar },
+  { to: '/semana', label: 'Escala da semana', icon: Icon.calendar },
+  { to: '/escala', label: 'Fim de semana', icon: Icon.calendar },
   { to: '/importadas', label: 'Escalas importadas', icon: Icon.upload },
   { to: '/pessoas', label: 'Pessoas', icon: Icon.people },
   { to: '/linhas', label: 'Linhas', icon: Icon.route },

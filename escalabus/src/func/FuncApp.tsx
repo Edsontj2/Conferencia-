@@ -4,7 +4,7 @@ import { Logo } from '../components/Logo';
 import { Icon } from '../components/Icons';
 import { Field, Modal } from '../components/ui';
 import { InstallButton } from '../components/InstallButton';
-import type { Entry } from '../../shared/types';
+import type { Entry, WeekSchedule } from '../../shared/types';
 import { myRole, type ExtraSchedule } from '../../shared/extras';
 import { buildReportDay } from '../../shared/report';
 import { crossesMidnight, dayLabel, fmtDate, fmtHours, serviceMinutes, todayLocal, weekdayOf, addDays } from '../../shared/time';
@@ -12,6 +12,7 @@ import { formatPhone } from '../../shared/whatsapp';
 
 interface Me { phone: string; fullName: string; person: { id: number; name: string; role: string; shiftName: string } | null; companyName: string }
 type ListItem = { kind: 'fds'; id: number; date: string; saturday: string; sunday: string; mine: number; minutes?: number }
+  | { kind: 'semana'; id: number; date: string; monday: string; mine: number; minutes?: number }
   | { kind: 'avulsa'; id: number; date: string; title: string; mine: number; minutes?: number };
 const keyOf = (w: ListItem) => `${w.kind}:${w.id}`;
 interface Detail { id: number; saturday: string; sunday: string; entries: Entry[]; updatedAt: string }
@@ -139,6 +140,7 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
   const [list, setList] = useState<ListItem[] | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [extra, setExtra] = useState<ExtraSchedule | null>(null);
+  const [week, setWeek] = useState<WeekSchedule | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
@@ -156,7 +158,7 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
       // abre a próxima escala (a mais próxima a partir de hoje; no fim de semana, a do fim de semana atual)
       const today = todayLocal();
       const cur = currentSaturday();
-      const upcoming = [...items].filter((w) => (w.kind === 'fds' ? w.saturday >= cur : w.date >= today)).sort((a, b) => a.date.localeCompare(b.date))[0];
+      const upcoming = [...items].filter((w) => (w.kind === 'fds' ? w.saturday >= cur : w.kind === 'semana' ? addDays(w.monday, 4) >= today : w.date >= today)).sort((a, b) => a.date.localeCompare(b.date))[0];
       const first = upcoming ?? items[0];
       setSel(first ? keyOf(first) : null);
     }).catch((e) => setErr(e.message));
@@ -165,6 +167,12 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
     if (sel == null) return;
     setErr(null);
     const [kind, idStr] = sel.split(':');
+    if (kind === 'semana') {
+      setDetail(null); setExtra(null);
+      getCached<WeekSchedule>(`/api/func/week/${idStr}`).then((r) => { setWeek(r.data); setSavedAt(r.savedAt); setFromCache(r.fromCache); }).catch((e) => setErr(e.message));
+      return;
+    }
+    setWeek(null);
     if (kind === 'avulsa') {
       setDetail(null);
       getCached<ExtraSchedule>(`/api/func/extras/${idStr}`).then((r) => { setExtra(r.data); setSavedAt(r.savedAt); setFromCache(r.fromCache); }).catch((e) => setErr(e.message));
@@ -198,12 +206,13 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
           <div className="sb-group-title">Histórico de escalas</div>
           {!list ? <p className="fa-muted-dark">Carregando…</p> : list.length === 0 ? <p className="fa-muted-dark">Nenhuma escala publicada ainda.</p> : list.map((w) => (
             <button key={keyOf(w)} className={`sb-link fa-week ${sel === keyOf(w) ? 'active' : ''}`} onClick={() => { setSel(keyOf(w)); setMenu(false); setQ(''); }}>
-              {w.kind === 'fds' ? <Icon.calendar /> : <Icon.image />}
+              {w.kind === 'avulsa' ? <Icon.image /> : <Icon.calendar />}
               <span className="fa-week-text">
                 {w.kind === 'fds'
                   ? <span>{fmtDate(w.saturday).slice(0, 5)} e {fmtDate(w.sunday).slice(0, 5)}</span>
+                  : w.kind === 'semana' ? <span>{fmtDate(w.monday).slice(0, 5)} a {fmtDate(addDays(w.monday, 4)).slice(0, 5)}</span>
                   : <span>{fmtDate(w.date).slice(0, 5)} · {w.title}</span>}
-                <small>{w.kind === 'fds' ? 'Fim de semana' : dayLabel(w.date)} · {w.date.slice(0, 4)}{w.mine ? ` · você trabalha${w.minutes ? ` · ${fmtHours(w.minutes)}` : ''}` : ''}</small>
+                <small>{w.kind === 'fds' ? 'Fim de semana' : w.kind === 'semana' ? 'Semana (seg a sex)' : dayLabel(w.date)} · {w.date.slice(0, 4)}{w.mine ? ` · você trabalha${w.minutes ? ` · ${fmtHours(w.minutes)}` : ''}` : ''}</small>
               </span>
               {w.mine > 0 && <span className="fa-dot" />}
             </button>
@@ -233,14 +242,15 @@ function Viewer({ me, online, onLogout }: { me: Me; online: boolean; onLogout: (
         <main className="content fa-content">
           <div className="ph">
             <div className="ph-text">
-              <h1>{extra ? extra.title : detail ? 'Escala do fim de semana' : 'Minha escala'}</h1>
-              <p>{extra ? `${dayLabel(extra.date)} · ${fmtDate(extra.date)}` : detail ? `Sábado e domingo · ${weekendText(detail.saturday)}` : me.companyName}</p>
+              <h1>{extra ? extra.title : week ? 'Escala da semana' : detail ? 'Escala do fim de semana' : 'Minha escala'}</h1>
+              <p>{extra ? `${dayLabel(extra.date)} · ${fmtDate(extra.date)}` : week ? `Segunda ${fmtDate(week.monday)} a sexta ${fmtDate(addDays(week.monday, 4))}` : detail ? `Sábado e domingo · ${weekendText(detail.saturday)}` : me.companyName}</p>
             </div>
           </div>
           {err && <div className="alert alert-err">{err}</div>}
           {list && list.length === 0 && <div className="empty">Ainda não há escala publicada. Volte mais tarde.</div>}
 
           {extra && <ExtraView s={extra} pid={pid} personName={me.person?.name ?? null} linked={!!me.person} />}
+          {week && <WeekView w={week} pid={pid} linked={!!me.person} />}
           {detail && (
             <>
               <section className="fa-mine">
@@ -476,5 +486,78 @@ function MonthHours({ list }: { list: ListItem[] }) {
       })}
       <p>Horas estimadas pelas escalas (do início até a rendição).</p>
     </div>
+  );
+}
+
+/* ---------------- Escala da semana (segunda a sexta) ---------------- */
+const DAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+function WeekView({ w, pid, linked }: { w: WeekSchedule; pid: number | null; linked: boolean }) {
+  const dates = [0, 1, 2, 3, 4].map((i) => addDays(w.monday, i));
+  const today = todayLocal();
+  const [day, setDay] = useState(() => Math.max(0, dates.indexOf(today)));
+  const [q, setQ] = useState('');
+  const mine = pid == null ? [] : w.entries.filter((e) => e.driverId === pid || e.conductorId === pid)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
+  const total = mine.reduce((t, e) => t + serviceMinutes(e.startTime, e.endTime), 0);
+  const term = q.trim().toLowerCase();
+  const rows = w.entries.filter((e) => e.date === dates[day] && (!term || e.driverName.toLowerCase().includes(term) || e.conductorName.toLowerCase().includes(term) || e.lineCode.includes(term)));
+  const isMine = (e: WeekSchedule['entries'][number]) => pid != null && (e.driverId === pid || e.conductorId === pid);
+  return (
+    <>
+      <section className="fa-mine">
+        <h2>Meus serviços{mine.length > 0 && <span className="fa-total">Total estimado: <b>{fmtHours(total)}</b></span>}</h2>
+        {!linked ? <p className="muted">Seu cadastro ainda não foi vinculado ao seu nome na equipe.</p>
+          : mine.length === 0 ? <div className="fa-free"><Icon.check /> Você <strong>não está escalado(a)</strong> nesta semana.</div> : (
+            <div className="fa-mine-list">
+              {mine.map((e) => {
+                const isDriver = e.driverId === pid;
+                return (
+                  <div key={e.id} className="fa-mine-card">
+                    <div className="fa-mine-day">{dayLabel(e.date)} <span>{fmtDate(e.date)}</span></div>
+                    <div className="fa-mine-time">{e.startTime} – {e.endTime}</div>
+                    <div className="fa-mine-info">
+                      <span>Linha <strong>{e.lineCode || '—'}</strong></span>
+                      {e.busFleet && <span>Carro <strong>{e.busFleet}</strong></span>}
+                      {e.seq && <span>Seq <strong>{e.seq}</strong></span>}
+                      <span>Horas <strong>{fmtHours(serviceMinutes(e.startTime, e.endTime))}</strong></span>
+                    </div>
+                    <div className="fa-mine-partner">
+                      <span className={`role-badge ${isDriver ? 'motorista' : 'cobrador'}`}>{isDriver ? 'Você: motorista' : 'Você: cobrador(a)'}</span>
+                      <span>{isDriver ? 'Cobrador(a)' : 'Motorista'}: <strong>{(isDriver ? e.conductorName : e.driverName) || '—'}</strong></span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+      </section>
+      <section className="sheet">
+        <div className="day-tabs fa-week-tabs">
+          {dates.map((d, i) => <button key={d} className={day === i ? 'active' : ''} onClick={() => setDay(i)}>{DAY_SHORT[i + 1]} {fmtDate(d).slice(0, 5)}</button>)}
+        </div>
+        <label className="search fa-search"><Icon.search /><input type="search" placeholder="Procurar nome ou linha…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <div className="table-wrap fa-table">
+          <table className="table">
+            <thead><tr><th>Seq</th><th>Hora</th><th>Rend.</th><th>Horas</th><th>Linha</th><th>Carro</th><th>Motorista</th><th>Cobrador</th></tr></thead>
+            <tbody>{rows.map((e) => (
+              <tr key={e.id} className={isMine(e) ? 'fa-row-mine' : ''}>
+                <td className="muted">{e.seq}</td><td className="strong">{e.startTime}</td><td>{e.endTime}</td>
+                <td className="muted">{fmtHours(serviceMinutes(e.startTime, e.endTime))}</td><td>{e.lineCode}</td><td>{e.busFleet || '—'}</td>
+                <td className={e.driverId === pid ? 'strong' : ''}>{e.driverName}</td><td className={e.conductorId === pid ? 'strong' : ''}>{e.conductorName}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <div className="fa-cards">
+          {rows.map((e) => (
+            <div key={e.id} className={`fa-card-row ${isMine(e) ? 'fa-row-mine' : ''}`}>
+              <div className="fa-card-top"><strong>{e.startTime} – {e.endTime} <small className="fa-dur">{fmtHours(serviceMinutes(e.startTime, e.endTime))}</small></strong><span>Linha {e.lineCode || '—'}</span></div>
+              <div><span className="chip-cell chip-blue fa-chip">{e.driverName || '—'}</span></div>
+              <div><span className="chip-cell chip-amber fa-chip">{e.conductorName || '—'}</span></div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
   );
 }

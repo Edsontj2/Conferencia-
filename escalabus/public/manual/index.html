@@ -91,6 +91,11 @@
     <li><a href="#duvidas">Dúvidas frequentes</a></li>
     <li><a href="#equipe">App da equipe (funcionários)</a></li>
     <li><a href="#importadas">Escalas importadas (foto, PDF ou planilha)</a></li>
+    <li><a href="#regime">Regime 6x1 / 5x2, turnos, folgas e quinzena</a></li>
+    <li><a href="#semana">Escala da semana (planilha como o Excel)</a></li>
+    <li><a href="#assistente">Assistente de escalas (OpenAI)</a></li>
+    <li><a href="#horas">Dashboard de horas e hora extra</a></li>
+    <li><a href="#gtfs">Linhas e horários do GDF (GTFS)</a></li>
   </ol>
 </nav>
 
@@ -391,6 +396,91 @@
   </ul>
   <figure class="phone"><img src="img/43-equipe-importada.jpg" alt="Escala importada no app" /><figcaption>No app da equipe: Meus serviços, foto original e tabela.</figcaption></figure>
   <figure class="phone"><img src="img/44-equipe-historico-importada.jpg" alt="Histórico" /><figcaption>Escalas importadas no histórico da barra lateral.</figcaption></figure>
+</section>
+
+<section class="chapter" id="regime">
+  <h2 class="ch"><span class="n">15</span> Regime 6x1 / 5x2, turnos, folgas e quinzena</h2>
+  <p class="lead">Em <b>Configurações → Regime de trabalho e turnos</b> fica a chave do regime e os horários de cada turno.</p>
+  <ul>
+    <li><b>Chave 6x1 / 5x2:</b> no 6x1 cada pessoa trabalha no máximo 6 dias na semana; no 5x2, no máximo 5. A conta vai de segunda a domingo e inclui a escala de fim de semana.</li>
+    <li><b>Jornada de referência</b> (padrão 6 horas): o que passar disso no dia conta como hora extra no dashboard e nos avisos.</li>
+    <li><b>Turnos:</b> nome e janela de horário (ex.: Manhã 05:00–18:00, Tarde 10:00–00:00). Em Pessoas, ao escolher o turno, o horário da pessoa é preenchido sozinho.</li>
+  </ul>
+  <figure><img src="img/49-config-regime.jpg" alt="Regime e turnos" /><figcaption>Chave 6x1 / 5x2, jornada, turnos e assistente.</figcaption></figure>
+  <h3>15.1 No cadastro de cada pessoa</h3>
+  <ul>
+    <li><b>Cargo</b> (texto livre) e <b>Turno</b> (da lista das Configurações).</li>
+    <li><b>Folgas fixas:</b> toque nos dias em que a pessoa nunca trabalha (no 5x2, normalmente dois dias). O sistema não escala ninguém na folga fixa.</li>
+    <li><b>Quinzena:</b> ligue para quem trabalha de segunda a sexta em jornada dupla (6h de manhã + 6h à tarde). Escolha o <b>serviço preferencial da manhã</b> e o <b>da tarde</b> (linha, número e horário) e, se quiser, a data em que a quinzena termina.</li>
+  </ul>
+  <figure class="phone"><img src="img/50-pessoa-folgas-quinzena.jpg" alt="Folgas e quinzena" /><figcaption>Folgas fixas e quinzena no cadastro da pessoa.</figcaption></figure>
+</section>
+
+<section class="chapter" id="semana">
+  <h2 class="ch"><span class="n">16</span> Escala da semana (planilha como o Excel)</h2>
+  <p class="lead">Menu <b>Escala da semana</b>: uma aba por dia (segunda a sexta), com as mesmas colunas da folha — SEQ, CARRO, HORA, LINHA, REND., JORNADA, MOTORISTA, COBRADOR e OBS.</p>
+  <h3>16.1 Montar</h3>
+  <ol class="steps">
+    <li>Escolha a semana (setas ou calendário no topo).</li>
+    <li>Toque em <b>Gerar automaticamente</b>: o sistema preenche todas as vagas respeitando o regime, as folgas fixas, a quinzena e o turno de cada pessoa, e mantém <b>a mesma pessoa no mesmo serviço a semana toda</b> (de preferência quem já fazia o serviço na semana anterior). Nas folgas do titular entra um folguista.</li>
+    <li>Ou peça ao <b>Assistente</b> (capítulo 17), ou digite/cole direto na planilha.</li>
+    <li><b>Salvar</b> (ou Ctrl+S) grava como rascunho. <b>Confirmar</b> publica para a equipe no app. Para mudar uma escala confirmada, toque em <b>Reabrir para editar</b>.</li>
+  </ol>
+  <figure><img src="img/45-semana-planilha.jpg" alt="Planilha da semana" /><figcaption>Escala da semana com uma aba por dia.</figcaption></figure>
+  <h3>16.2 Funciona como o Excel</h3>
+  <ul>
+    <li>Setas, Tab e Enter andam pelas células; digitar substitui; duplo clique ou F2 edita; Delete apaga.</li>
+    <li>Ctrl+C / Ctrl+V copiam e colam — inclusive <b>direto do Excel</b> (várias linhas de uma vez). Ctrl+Z / Ctrl+Y desfazem e refazem.</li>
+    <li>Arraste o cantinho da célula para copiar para baixo. Botão direito: inserir/excluir linhas, ordenar. Filtro e busca no topo de cada aba.</li>
+    <li>Nas colunas MOTORISTA e COBRADOR aparecem sugestões do cadastro enquanto você digita; nomes colados que não estão no cadastro ficam como digitados e aparecem nos avisos.</li>
+    <li>A coluna JORNADA calcula sozinha as horas de cada serviço.</li>
+    <li>Cores: <b style="background:#fecaca">vermelho</b> = erro (ex.: horários sobrepostos, folga fixa, acima do regime); <b style="background:#fef3c7">amarelo</b> = aviso (ex.: fora do turno); <b style="background:#fee2e2">rosa</b> = vaga vazia; <b style="background:#dcfce7">verde</b> = fixado a pedido.</li>
+  </ul>
+  <h3>16.3 Baixar em imagem</h3>
+  <p><b>Imagem do dia</b> baixa a aba aberta; <b>Imagem da semana</b> baixa os cinco dias numa imagem só, no formato da folha (faixa amarela com o título). Pronto para mandar no WhatsApp ou imprimir.</p>
+  <figure><img src="img/47-imagem-dia.jpg" alt="Imagem da escala" /><figcaption>Imagem gerada pelo sistema.</figcaption></figure>
+  <h3>16.4 Serviços dos dias úteis</h3>
+  <p>A escala da semana usa os serviços cadastrados para <b>Dias úteis (seg–sex)</b> ou para um dia específico, em <b>Serviços</b>. Para começar rápido, use <b>Copiar sábado → dias úteis</b> e ajuste o que for diferente. Cada serviço pode ter o <b>número</b> (SEQ) da tabela.</p>
+</section>
+
+<section class="chapter" id="assistente">
+  <h2 class="ch"><span class="n">17</span> Assistente de escalas (OpenAI)</h2>
+  <p class="lead">Na Escala da semana, toque em <b>Assistente</b> e escreva como falaria com a escaladora.</p>
+  <ul>
+    <li>“Monte a escala desta semana.”</li>
+    <li>“O fulano entra às 6 da manhã no .6 a semana toda.” — vale mesmo que ele seja do turno da tarde: o sistema faz exatamente o pedido (a vaga fica verde, “fixado a pedido”).</li>
+    <li>“A fulana está de atestado na quarta e na quinta.” — ela sai desses dias e o sistema cobre as vagas.</li>
+    <li>“Troque o motorista da 0.783 das 05:00 na sexta pelo beltrano.”</li>
+  </ul>
+  <p>O assistente salva como <b>rascunho</b> para você revisar antes de confirmar. Em <b>Configurações</b> ficam o <b>modelo</b> da OpenAI, as <b>instruções permanentes</b> (regras da empresa que ele segue sempre) e a opção <b>montar automaticamente toda segunda-feira às 6h</b> — a escala fica pronta como rascunho para revisar e baixar a imagem.</p>
+  <p class="muted">Requer a chave <code>OPENAI_API_KEY</code> cadastrada no servidor (Vercel → Settings → Environment Variables). A rotina de segunda-feira requer também <code>CRON_SECRET</code>.</p>
+  <figure><img src="img/46-assistente.jpg" alt="Assistente" /><figcaption>Pedido ao assistente.</figcaption></figure>
+</section>
+
+<section class="chapter" id="horas">
+  <h2 class="ch"><span class="n">18</span> Dashboard de horas e hora extra</h2>
+  <p class="lead">O <b>Dashboard</b> mostra as horas da equipe na semana atual, na próxima ou no mês, somando a escala da semana e a do fim de semana.</p>
+  <ul>
+    <li>Horas escaladas, <b>hora extra</b> (o que passa da jornada de referência em cada dia), pessoas escaladas, vagas vazias, quem está em quinzena e quem ficou sem escala.</li>
+    <li>Lista por pessoa com barra: azul = horas normais, laranja = hora extra. Use a busca para achar alguém.</li>
+    <li>Em <b>Histórico → Participações</b> há também as horas por pessoa em qualquer período.</li>
+  </ul>
+  <figure><img src="img/48-dashboard-horas.jpg" alt="Dashboard de horas" /><figcaption>Horas da equipe e hora extra.</figcaption></figure>
+  <p>No <b>app da equipe</b>, o funcionário vê a escala da semana confirmada, os serviços dele (com horas e total) e as horas estimadas do mês.</p>
+  <figure class="phone"><img src="img/53-equipe-semana.jpg" alt="Escala da semana no app" /><figcaption>Escala da semana no app da equipe.</figcaption></figure>
+</section>
+
+<section class="chapter" id="gtfs">
+  <h2 class="ch"><span class="n">19</span> Linhas e horários do GDF (GTFS)</h2>
+  <p class="lead">As linhas e horários oficiais do transporte do DF são publicados no portal de dados abertos do GDF no formato <b>GTFS</b> (um arquivo .zip).</p>
+  <ol class="steps">
+    <li>No computador, abra <b>dados.df.gov.br</b>, procure por <b>GTFS</b> e baixe o arquivo .zip.</li>
+    <li>Em <b>Linhas</b>, toque em <b>Importar do GTFS (GDF)</b> e escolha o arquivo. Ele é lido no próprio navegador.</li>
+    <li>As linhas que já existem no cadastro vêm marcadas; marque outras se precisar e toque em <b>Importar</b>.</li>
+    <li>Os horários de partida (dias úteis, sábado e domingo) ficam na coluna <b>Horários</b> de cada linha e podem ser alterados à vontade.</li>
+  </ol>
+  <figure><img src="img/51-gtfs-importar.jpg" alt="Importar GTFS" /><figcaption>Escolha das linhas no arquivo do GDF.</figcaption></figure>
+  <figure><img src="img/52-linha-horarios.jpg" alt="Horários da linha" /><figcaption>Horários de partida da linha, editáveis.</figcaption></figure>
 </section>
 
 <footer>EscalaBus — Manual do Usuário</footer>

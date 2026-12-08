@@ -37,7 +37,7 @@ export function buildSlotsFromServices(
   const entries: Entry[] = [];
   const skipped: SkippedService[] = [];
   for (const s of services) {
-    if (!s.active) continue;
+    if (!s.active || (s.weekday !== 0 && s.weekday !== 6)) continue; // serviços de dias úteis ficam na escala semanal
     const l = lm.get(s.lineId);
     if (!l || !l.active) { skipped.push({ serviceId: s.id, reason: `linha ${l?.code ?? '?'} inativa ou inexistente` }); continue; }
     const b = s.busId == null ? null : bm.get(s.busId);

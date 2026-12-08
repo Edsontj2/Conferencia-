@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { send } from '../api';
+import { useEffect, useMemo, useState } from 'react';
+import { get, send } from '../api';
+import { GtfsImport, TimesEditor, type TimesByDay } from '../components/LineTimes';
 import { useApp } from '../state';
 import { Icon } from '../components/Icons';
 import { IconAction, PageHeader } from '../components/PageHeader';
@@ -10,6 +11,11 @@ export function LinhasPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
   const [q, setQ] = useState('');
   const [edit, setEdit] = useState<Partial<Line> | null>(null);
+  const [times, setTimes] = useState<Record<number, TimesByDay & { source: string }>>({});
+  const [gtfs, setGtfs] = useState(false);
+  const [editTimes, setEditTimes] = useState<Line | null>(null);
+  const loadTimes = () => get<Record<number, TimesByDay & { source: string }>>('/api/line-times').then(setTimes).catch(() => {});
+  useEffect(() => { void loadTimes(); }, []);
   const list = useMemo(() => (catalog?.lines ?? []).filter((l) => {
     const t = q.trim().toLowerCase();
     return !t || l.code.toLowerCase().includes(t) || (l.description ?? '').toLowerCase().includes(t);
@@ -21,18 +27,25 @@ export function LinhasPage() {
   };
   return (
     <div>
-      <PageHeader title="Linhas de Ônibus" subtitle="Códigos e itinerários das linhas"
-        right={<button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ code: '', description: '', active: true })}><Icon.plus /> Nova Linha</button>} />
+      <PageHeader title="Linhas de Ônibus" subtitle="Códigos, itinerários e horários das linhas (importáveis do GTFS do GDF)"
+        right={<>
+          <button className="btn" disabled={!online} onClick={() => setGtfs(true)}>Importar do GTFS (GDF)</button>
+          <button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ code: '', description: '', active: true })}><Icon.plus /> Nova Linha</button>
+        </>} />
       <div className="panel">
       <div className="filters"><label className="search"><Icon.search /><input type="search" placeholder="Buscar código ou itinerário…" value={q} onChange={(e) => setQ(e.target.value)} /></label></div>
       {list.length === 0 ? <Empty>Nenhuma linha cadastrada.</Empty> : (
         <div className="table-wrap"><table className="table">
-          <thead><tr><th>Linha</th><th>Descrição</th><th>Situação</th><th>Uso em escalas</th><th className="c">Ações</th></tr></thead>
+          <thead><tr><th>Linha</th><th>Descrição</th><th>Horários</th><th>Situação</th><th>Uso em escalas</th><th className="c">Ações</th></tr></thead>
           <tbody>{list.map((l) => {
             const used = catalog.usage.lines[l.id] ?? 0;
             return (
               <tr key={l.id} className={l.active ? '' : 'row-off'}>
-                <td className="strong">{l.code}</td><td>{l.description}</td><td><ActiveBadge active={l.active} /></td><td>{used}</td>
+                <td className="strong">{l.code}</td><td>{l.description}</td>
+                <td className="nowrap">{times[l.id] ? <button className="link-btn" onClick={() => setEditTimes(l)}>
+                  {times[l.id].util.length} úteis · {times[l.id].sabado.length} sáb · {times[l.id].domingo.length} dom{times[l.id].source === 'gtfs' ? ' (GTFS)' : ''}</button>
+                  : <button className="link-btn muted" disabled={!online} onClick={() => setEditTimes(l)}>adicionar</button>}</td>
+                <td><ActiveBadge active={l.active} /></td><td>{used}</td>
                 <td className="c"><span className="row-actions">
                   <IconAction title="Editar" disabled={!online} onClick={() => setEdit(l)}><Icon.edit /></IconAction>
                   <IconAction kind="neutral" title={l.active ? 'Inativar' : 'Reativar'} disabled={!online} onClick={() => void act(() => send('PUT', `/api/lines/${l.id}`, { ...l, active: !l.active }), 'Situação alterada.')}><Icon.power /></IconAction>
@@ -44,6 +57,8 @@ export function LinhasPage() {
         </table></div>
       )}
       </div>
+      {gtfs && <GtfsImport existingCodes={catalog.lines.map((l) => l.code)} onClose={() => setGtfs(false)} onDone={() => { setGtfs(false); void reloadCatalog(); void loadTimes(); }} />}
+      {editTimes && <TimesEditor lineId={editTimes.id} code={editTimes.code} initial={times[editTimes.id]} onClose={() => setEditTimes(null)} onSaved={() => { setEditTimes(null); toast('Horários salvos.'); void loadTimes(); }} />}
       {edit && (
         <SimpleForm title={edit.id ? 'Editar linha' : 'Nova linha'} onClose={() => setEdit(null)}
           onSave={async () => {
