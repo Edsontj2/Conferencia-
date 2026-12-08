@@ -426,3 +426,63 @@ describe('escalas importadas (foto/PDF/planilha)', () => {
     await d.close();
   }, 30000);
 });
+
+describe('escala semanal', () => {
+  it('copia serviços, gera, salva, confirma, horas, app da equipe e backup', async () => {
+    const d = await openDatabase();
+    const opts = { db: d, secureCookies: false, seedRealData: true, initialAdmin: { username: 'admin', password: 'senha-segura-123' } };
+    await prepareDatabase(opts);
+    const app = createApp(opts);
+    const adm = request.agent(app);
+    await adm.post('/api/auth/login').set(H).send({ username: 'admin', password: 'senha-segura-123' }).expect(200);
+    // configurações: regime 5x2 e turnos
+    const cat0 = (await adm.get('/api/catalog')).body;
+    expect(cat0.settings.regime).toBe('6x1');
+    await adm.put('/api/settings').set(H).send({ ...cat0.settings, regime: '5x2', dailyHours: 6, shifts: [{ name: 'Manhã', start: '05:00', end: '14:00' }, { name: 'Tarde', start: '12:00', end: '00:00' }] }).expect(200);
+    expect((await adm.get('/api/catalog')).body.settings).toMatchObject({ regime: '5x2', shifts: [{ name: 'Manhã' }, { name: 'Tarde' }] });
+    const copied = (await adm.post('/api/services/copy').set(H).send({ from: 6, to: 8 }).expect(200)).body.copied;
+    expect(copied).toBeGreaterThan(10);
+    // pessoa com folga fixa e quinzena
+    const cat = (await adm.get('/api/catalog')).body;
+    const svcs = cat.services.filter((s: { weekday: number }) => s.weekday === 8);
+    const p = cat.people.find((x: { role: string }) => x.role === 'motorista');
+    await adm.put(`/api/people/${p.id}`).set(H).send({ ...p, daysOff: [3], quinzena: true, prefAmServiceId: svcs[0].id, prefPmServiceId: svcs[svcs.length - 1].id }).expect(200);
+    const MON = '2026-12-07';
+    await adm.post('/api/week/generate').set(H).send({ monday: '2026-12-08' }).expect(400); // não é segunda
+    const g = (await adm.post('/api/week/generate').set(H).send({ monday: MON, seed: 7 }).expect(200)).body;
+    expect(g.entries.length).toBe(copied * 5);
+    expect(g.issues.filter((i: { severity: string }) => i.severity === 'error')).toEqual([]);
+    const mineQ = g.entries.filter((e: { driverId: number }) => e.driverId === p.id);
+    expect(mineQ.some((e: { date: string }) => e.date === '2026-12-09')).toBe(false); // folga fixa na quarta
+    expect(mineQ.length).toBe(8); // quinzena: 2 serviços x 4 dias
+    const saved = (await adm.post('/api/week').set(H).send({ monday: MON, entries: g.entries }).expect(201)).body;
+    await adm.post('/api/week').set(H).send({ monday: MON, entries: g.entries }).expect(409);
+    // edição com nome digitado (liga ao cadastro)
+    const e0 = { ...saved.entries[0], driverId: null, driverName: cat.people.find((x: { id: number }) => x.id === saved.entries[0].driverId).name.toLowerCase() };
+    const upd = (await adm.put(`/api/week/${saved.id}`).set(H).send({ version: saved.version, entries: [e0, ...saved.entries.slice(1)] }).expect(200)).body;
+    expect(upd.entries.find((e: { id: string }) => e.id === e0.id).driverId).toBe(saved.entries[0].driverId);
+    await adm.put(`/api/week/${saved.id}`).set(H).send({ version: saved.version, entries: saved.entries }).expect(409); // versão antiga
+    await adm.post(`/api/week/${saved.id}/confirm`).set(H).expect(200);
+    const hours = (await adm.get(`/api/hours?from=${MON}&to=2026-12-13`).expect(200)).body;
+    expect(hours.hours.length).toBeGreaterThan(20);
+    expect(hours.hours.find((h: { personId: number }) => h.personId === p.id)).toMatchObject({ days: 4, services: 8 });
+    // app da equipe enxerga a semana confirmada
+    const f = request.agent(app);
+    await f.post('/api/func/register').set(H).send({ phone: '61988887777', name: p.name, password: 'minha-senha' }).expect(201);
+    const list = (await f.get('/api/func/schedules').expect(200)).body;
+    const wk = list.find((x: { kind: string }) => x.kind === 'semana');
+    expect(wk).toMatchObject({ monday: MON, mine: 8 });
+    expect((await f.get(`/api/func/week/${wk.id}`).expect(200)).body.entries.length).toBe(copied * 5);
+    // assistente sem chave e rotina sem segredo
+    if (!process.env.OPENAI_API_KEY) await adm.post('/api/assistant').set(H).send({ monday: MON, message: 'monte a escala' }).expect(400);
+    await request(app).get('/api/cron/weekly').expect(401);
+    // backup inclui a semana e volta igual
+    const bk = (await adm.get('/api/backup/export').expect(200)).body;
+    expect(bk.tables.week_entries.length).toBe(copied * 5);
+    const imp = await adm.post('/api/backup/import').set(H).send({ confirm: 'SUBSTITUIR', data: bk });
+    if (imp.status !== 200) console.log(JSON.stringify(imp.body).slice(0, 1500));
+    expect(imp.status).toBe(200);
+    expect((await adm.get(`/api/week/${MON}`).expect(200)).body.schedule.entries.length).toBe(copied * 5);
+    await d.close();
+  }, 60000);
+});

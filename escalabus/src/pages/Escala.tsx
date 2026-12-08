@@ -153,7 +153,7 @@ export function EscalaPage() {
   const fromTemplates = () => {
     const lines = new Map(catalog.lines.map((l) => [l.id, l]));
     const buses = new Map(catalog.buses.map((b) => [b.id, b]));
-    mutate(() => catalog.services.filter((s) => s.active && lines.get(s.lineId)?.active && (s.busId == null || buses.get(s.busId)?.active)).map((s) => {
+    mutate(() => catalog.services.filter((s) => s.active && (s.weekday === 0 || s.weekday === 6) && lines.get(s.lineId)?.active && (s.busId == null || buses.get(s.busId)?.active)).map((s) => {
       const bus = s.busId == null ? undefined : buses.get(s.busId);
       const l = lines.get(s.lineId)!;
       return {

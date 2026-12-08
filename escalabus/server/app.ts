@@ -16,10 +16,12 @@ import { ensureDemoSeeded, seedDemo } from './demo.js';
 import { applySeeds } from './seed.js';
 import { registerEmployeeAdminRoutes, registerEmployeeRoutes } from './employees.js';
 import { registerExtraAdminRoutes } from './extras.js';
+import { registerWeekRoutes } from './week.js';
+import { registerAssistantRoutes, registerCronRoutes } from './assistant.js';
 import { isSaturday, isValidDate, isValidHM } from '../shared/time.js';
 import { serviceBusConflicts } from '../shared/rules.js';
 import { phoneProblem, normalizePhone } from '../shared/whatsapp.js';
-import type { Entry } from '../shared/types.js';
+import { SERVICE_DAY_LABEL, type Entry } from '../shared/types.js';
 import crypto from 'node:crypto';
 
 export interface AppOptions {
@@ -58,6 +60,12 @@ const personIn = z.object({
   whatsapp: z.string().trim().max(30).nullable().optional()
     .refine((v) => !v || !phoneProblem(v), { message: 'WhatsApp inválido: inclua código do país e DDD (ex.: 55 11 98765-4321).' }),
   active: bool,
+  cargo: z.string().trim().max(60).optional().default(''),
+  daysOff: z.array(z.number().int().min(0).max(6)).max(6).optional().default([]),
+  quinzena: z.boolean().optional().default(false),
+  quinzenaUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  prefAmServiceId: z.number().int().nullable().optional(),
+  prefPmServiceId: z.number().int().nullable().optional(),
 });
 const lineIn = z.object({ code: z.string().trim().min(1, 'Informe o código da linha.').max(30), description: z.string().trim().max(200).nullable().optional(), active: bool });
 const busIn = z.object({
@@ -66,14 +74,24 @@ const busIn = z.object({
   active: bool,
 });
 const serviceIn = z.object({
-  weekday: z.union([z.literal(0), z.literal(6)]), lineId: z.number().int(), busId: z.number().int().nullable(),
+  weekday: z.number().int().refine((d) => (d >= 0 && d <= 6) || d === 8, 'Dia inválido.'), lineId: z.number().int(), busId: z.number().int().nullable(),
+  code: z.string().trim().max(20).optional().default(''),
   startTime: hm, endTime: hm, shiftName: z.string().trim().min(1, 'Informe o turno.').max(60), active: bool,
 }).refine((s) => s.startTime !== s.endTime, 'Início e término não podem ser iguais.');
 const recipientIn = z.object({
   name: z.string().trim().min(1, 'Informe o nome.').max(120),
   phone: z.string().trim().refine((v) => !phoneProblem(v), { message: 'Número inválido: inclua código do país e DDD.' }),
 });
-const settingsIn = z.object({ companyName: z.string().trim().min(1).max(120), maxServicesPerDay: z.number().int().min(1).max(5), allowBothDays: z.boolean().default(false), allowOutsideShift: z.boolean().default(true) });
+const settingsIn = z.object({
+  companyName: z.string().trim().min(1).max(120), maxServicesPerDay: z.number().int().min(1).max(5),
+  allowBothDays: z.boolean().default(false), allowOutsideShift: z.boolean().default(true),
+  regime: z.enum(['6x1', '5x2']).optional(),
+  dailyHours: z.number().min(1).max(16).optional(),
+  shifts: z.array(z.object({ name: z.string().trim().min(1).max(40), start: hm, end: hm })).min(1).max(8).optional(),
+  aiModel: z.string().trim().max(60).optional(),
+  aiRules: z.string().max(4000).optional(),
+  autoWeekly: z.boolean().optional(),
+});
 const entryIn = z.object({
   id: z.string().min(1).max(64),
   date: z.string().refine(isValidDate, 'Data inválida.'),
@@ -174,6 +192,7 @@ export function createApp(opts: AppOptions) {
 
   // App dos funcionários: rotas próprias (login por telefone), antes da autenticação do painel
   registerEmployeeRoutes(app, db, secure, parse);
+  registerCronRoutes(app, db);
 
   app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
     const a = await real((q) => sessionFrom(q, req));
@@ -204,6 +223,8 @@ export function createApp(opts: AppOptions) {
 
   registerEmployeeAdminRoutes(app, db, (req) => A(req).auth.isAdmin, parse);
   registerExtraAdminRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.isAdmin, parse);
+  registerWeekRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
+  registerAssistantRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
 
   /* ---------- usuários e acessos (somente administradores) ---------- */
   const adminOnly = (req: Request) => { if (!A(req).auth.isAdmin) throw new HttpError(403, 'Somente administradores podem gerenciar usuários.'); };
@@ -291,8 +312,10 @@ export function createApp(opts: AppOptions) {
   app.post('/api/people', async (req, res) => {
     const p = parse(personIn, req.body);
     const now = nowIso();
-    const id = await data(req, (q) => one(q(`INSERT INTO people (name, role, shift_name, avail_start, avail_end, whatsapp, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-      [p.name, p.role, p.shiftName, p.availStart, p.availEnd, p.whatsapp ? normalizePhone(p.whatsapp) : null, p.active ? 1 : 0, now, now])));
+    const id = await data(req, (q) => one(q(`INSERT INTO people (name, role, shift_name, avail_start, avail_end, whatsapp, active, created_at, updated_at,
+      cargo, days_off, quinzena, quinzena_until, pref_am_service_id, pref_pm_service_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      [p.name, p.role, p.shiftName, p.availStart, p.availEnd, p.whatsapp ? normalizePhone(p.whatsapp) : null, p.active ? 1 : 0, now, now,
+        p.cargo, p.daysOff.join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null])));
     res.status(201).json({ id });
   });
   app.put('/api/people/:id', async (req, res) => {
@@ -304,8 +327,10 @@ export function createApp(opts: AppOptions) {
       if (cur.role !== p.role && (await repo.usageCount(q, 'person')).get(id)) {
         throw new HttpError(409, 'Esta pessoa já aparece em escalas; a função não pode ser alterada. Cadastre uma nova pessoa e inative esta.');
       }
-      await q(`UPDATE people SET name = ?, role = ?, shift_name = ?, avail_start = ?, avail_end = ?, whatsapp = ?, active = ?, updated_at = ? WHERE id = ?`,
-        [p.name, p.role, p.shiftName, p.availStart, p.availEnd, p.whatsapp ? normalizePhone(p.whatsapp) : null, p.active ? 1 : 0, nowIso(), id]);
+      await q(`UPDATE people SET name = ?, role = ?, shift_name = ?, avail_start = ?, avail_end = ?, whatsapp = ?, active = ?, updated_at = ?,
+        cargo = ?, days_off = ?, quinzena = ?, quinzena_until = ?, pref_am_service_id = ?, pref_pm_service_id = ? WHERE id = ?`,
+        [p.name, p.role, p.shiftName, p.availStart, p.availEnd, p.whatsapp ? normalizePhone(p.whatsapp) : null, p.active ? 1 : 0, nowIso(),
+          p.cargo, [...new Set(p.daysOff)].sort().join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null, id]);
     });
     res.json({ ok: true });
   });
@@ -327,6 +352,59 @@ export function createApp(opts: AppOptions) {
   app.delete('/api/people/:id', guardedDelete('people', 'person', 'A pessoa'));
 
   const LINE_DUP = 'Já existe uma linha com esse código.';
+  /* ---------- horários das linhas (GTFS do GDF ou digitados) ---------- */
+  const dayTimes = z.array(z.object({ time: hm, direction: z.string().max(80).default('') })).max(800);
+  const timesIn = z.object({ util: dayTimes, sabado: dayTimes, domingo: dayTimes });
+  const writeTimes = async (q: Q, lineId: number, t: z.infer<typeof timesIn>, source: string) => {
+    await q('DELETE FROM line_times WHERE line_id = ?', [lineId]);
+    for (const day of ['util', 'sabado', 'domingo'] as const) {
+      const list = t[day];
+      for (let i = 0; i < list.length; i += 200) {
+        const chunk = list.slice(i, i + 200);
+        const params: unknown[] = [];
+        chunk.forEach((x) => params.push(lineId, day, x.time, x.direction, source));
+        await q(`INSERT INTO line_times (line_id, day_type, time, direction, source) VALUES ${chunk.map(() => '(?, ?, ?, ?, ?)').join(', ')}`, params);
+      }
+    }
+  };
+  app.get('/api/line-times', async (req, res) => {
+    const rows = await data(req, (q) => q<{ line_id: number; day_type: string; time: string; direction: string; source: string }>(
+      'SELECT line_id, day_type, time, direction, source FROM line_times ORDER BY line_id, day_type, time'));
+    const out: Record<number, { util: { time: string; direction: string }[]; sabado: { time: string; direction: string }[]; domingo: { time: string; direction: string }[]; source: string }> = {};
+    for (const r of rows) {
+      const k = Number(r.line_id);
+      out[k] ??= { util: [], sabado: [], domingo: [], source: r.source };
+      out[k][r.day_type as 'util'].push({ time: r.time, direction: r.direction });
+    }
+    res.json(out);
+  });
+  app.put('/api/lines/:id/times', async (req, res) => {
+    const id = idParam(req);
+    const t = parse(timesIn, req.body);
+    await data(req, async (q) => {
+      if (!(await q('SELECT 1 FROM lines WHERE id = ?', [id])).length) throw new HttpError(404, 'Linha não encontrada.');
+      await writeTimes(q, id, t, 'manual');
+    });
+    res.json({ ok: true });
+  });
+  /** Importação do GTFS: cria/atualiza as linhas pelo código e substitui os horários delas. */
+  app.post('/api/lines/import', async (req, res) => {
+    const b = parse(z.object({ lines: z.array(z.object({ code: z.string().trim().min(1).max(30), description: z.string().max(200), times: timesIn })).min(1).max(200) }), req.body);
+    const out = await data(req, async (q) => {
+      let created = 0; let updated = 0;
+      const now = nowIso();
+      for (const l of b.lines) {
+        const [ex] = await q<{ id: number }>('SELECT id FROM lines WHERE code = ?', [l.code]);
+        let id: number;
+        if (ex) { id = Number(ex.id); await q('UPDATE lines SET description = COALESCE(NULLIF(?, \'\'), description), updated_at = ? WHERE id = ?', [l.description, now, id]); updated++; }
+        else { id = await one(q('INSERT INTO lines (code, description, active, created_at, updated_at) VALUES (?, ?, 1, ?, ?) RETURNING id', [l.code, l.description || null, now, now])); created++; }
+        await writeTimes(q, id, l.times, 'gtfs');
+      }
+      return { created, updated };
+    });
+    res.json(out);
+  });
+
   app.post('/api/lines', async (req, res) => {
     const l = parse(lineIn, req.body);
     const now = nowIso();
@@ -366,16 +444,16 @@ export function createApp(opts: AppOptions) {
     const now = nowIso();
     let sid = id;
     if (id == null) {
-      sid = await one(q(`INSERT INTO services (weekday, line_id, bus_id, start_time, end_time, shift_name, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-        [s.weekday, s.lineId, s.busId, s.startTime, s.endTime, s.shiftName, s.active ? 1 : 0, now, now]));
+      sid = await one(q(`INSERT INTO services (weekday, line_id, bus_id, start_time, end_time, shift_name, active, created_at, updated_at, code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        [s.weekday, s.lineId, s.busId, s.startTime, s.endTime, s.shiftName, s.active ? 1 : 0, now, now, s.code]));
     } else {
-      await changed(q(`UPDATE services SET weekday = ?, line_id = ?, bus_id = ?, start_time = ?, end_time = ?, shift_name = ?, active = ?, updated_at = ? WHERE id = ? RETURNING id`,
-        [s.weekday, s.lineId, s.busId, s.startTime, s.endTime, s.shiftName, s.active ? 1 : 0, now, id]), 'Serviço não encontrado.');
+      await changed(q(`UPDATE services SET weekday = ?, line_id = ?, bus_id = ?, start_time = ?, end_time = ?, shift_name = ?, active = ?, updated_at = ?, code = ? WHERE id = ? RETURNING id`,
+        [s.weekday, s.lineId, s.busId, s.startTime, s.endTime, s.shiftName, s.active ? 1 : 0, now, s.code, id]), 'Serviço não encontrado.');
     }
     const conflicts = serviceBusConflicts(await repo.listServices(q)).filter(([a, b]) => a.id === sid || b.id === sid);
     if (conflicts.length) {
       const o = conflicts[0][0].id === sid ? conflicts[0][1] : conflicts[0][0];
-      throw new HttpError(409, `O ônibus já está em outro serviço ativo com horário sobreposto (${o.weekday === 6 ? 'sábado' : 'domingo'} ${o.startTime}–${o.endTime}).`);
+      throw new HttpError(409, `O ônibus já está em outro serviço ativo com horário sobreposto (${SERVICE_DAY_LABEL[o.weekday] ?? ''} ${o.startTime}–${o.endTime}).`);
     }
     return sid!;
   };
@@ -388,6 +466,23 @@ export function createApp(opts: AppOptions) {
     const s = parse(serviceIn, req.body);
     await data(req, (q) => saveService(q, id, s));
     res.json({ ok: true });
+  });
+  /** Copia os serviços ativos de um dia para outro (ex.: sábado → dias úteis), sem duplicar. */
+  app.post('/api/services/copy', async (req, res) => {
+    const b = parse(z.object({ from: z.number().int().min(0).max(8), to: z.number().int().min(0).max(8) }), req.body);
+    const n = await data(req, async (q) => {
+      const all = await repo.listServices(q);
+      const now = nowIso();
+      let count = 0;
+      for (const s of all.filter((x) => x.active && x.weekday === b.from)) {
+        if (all.some((x) => x.weekday === b.to && x.lineId === s.lineId && x.startTime === s.startTime && x.endTime === s.endTime)) continue;
+        await q(`INSERT INTO services (weekday, line_id, bus_id, start_time, end_time, shift_name, active, created_at, updated_at, code) VALUES (?, ?, NULL, ?, ?, ?, 1, ?, ?, ?)`,
+          [b.to, s.lineId, s.startTime, s.endTime, s.shiftName, now, now, s.code ?? '']);
+        count++;
+      }
+      return count;
+    });
+    res.json({ copied: n });
   });
   app.delete('/api/services/:id', async (req, res) => {
     const id = idParam(req);

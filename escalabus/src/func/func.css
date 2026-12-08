@@ -62,3 +62,4 @@
 .fa-hours-row strong { color: #fff; font-size: 1.15rem; grid-row: span 2; align-self: center; }
 .fa-hours-row small { color: #94a3b8; font-size: .72rem; }
 .fa-hours p { margin: .5rem 0 0; font-size: .7rem; color: #94a3b8; }
+.fa-week-tabs { overflow-x: auto; }

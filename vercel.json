@@ -94,5 +94,11 @@
       ]
     }
   ],
-  "framework": null
+  "framework": null,
+  "crons": [
+    {
+      "path": "/api/cron/weekly",
+      "schedule": "0 9 * * 1"
+    }
+  ]
 }

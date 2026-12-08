@@ -311,15 +311,17 @@ export const canConfirm = (issues: Issue[]) => !issues.some((i) => i.severity ==
 export function serviceBusConflicts<T extends { id: number; weekday: number; busId: number | null; startTime: string; endTime: string; active: boolean }>(
   services: T[],
 ): [T, T][] {
-  // Usa um sábado/domingo de referência para comparar intervalos (inclusive atravessando a meia-noite).
-  const refDate = (wd: number) => (wd === 6 ? '2000-01-01' : '2000-01-02');
+  // Compara intervalos numa data de referência (inclusive atravessando a meia-noite), só entre serviços do mesmo dia.
+  // 8 = todos os dias úteis: coincide com qualquer dia de segunda a sexta.
+  const sameDay = (x: number, y: number) => x === y || (x === 8 && y >= 1 && y <= 5) || (y === 8 && x >= 1 && x <= 5);
+  const refDate = () => '2000-01-03';
   const act = services.filter((s) => s.active && s.busId != null && isValidHM(s.startTime) && isValidHM(s.endTime) && s.startTime !== s.endTime);
   const out: [T, T][] = [];
   for (let i = 0; i < act.length; i++) {
     for (let j = i + 1; j < act.length; j++) {
       const a = act[i], b = act[j];
-      if (a.busId !== b.busId) continue;
-      if (overlaps(absInterval(refDate(a.weekday), a.startTime, a.endTime), absInterval(refDate(b.weekday), b.startTime, b.endTime))) {
+      if (a.busId !== b.busId || !sameDay(a.weekday, b.weekday)) continue;
+      if (overlaps(absInterval(refDate(), a.startTime, a.endTime), absInterval(refDate(), b.startTime, b.endTime))) {
         out.push([a, b]);
       }
     }

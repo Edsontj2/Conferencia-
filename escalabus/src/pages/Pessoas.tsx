@@ -10,7 +10,9 @@ import { formatPhone, phoneProblem } from '../../shared/whatsapp';
 import { crossesMidnight } from '../../shared/time';
 
 type Form = Omit<Person, 'id'> & { id?: number };
-const blank: Form = { name: '', role: 'motorista', shiftName: '', availStart: '05:00', availEnd: '13:00', whatsapp: '', active: true };
+const blank: Form = { name: '', role: 'motorista', shiftName: '', availStart: '05:00', availEnd: '13:00', whatsapp: '', active: true, cargo: '', daysOff: [], quinzena: false, quinzenaUntil: null, prefAmServiceId: null, prefPmServiceId: null };
+const DOW = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const daysOffText = (d?: number[]) => (d?.length ? [...d].sort().map((x) => DOW[x]).join(', ') : '—');
 
 export function PessoasPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
@@ -61,16 +63,18 @@ export function PessoasPage() {
       {list.length === 0 ? <Empty>Nenhuma pessoa encontrada.</Empty> : (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Nome</th><th>Função</th><th>Turno</th><th>Disponível</th><th>Telefone</th><th>Situação</th><th>Escalas</th><th className="c">Ações</th></tr></thead>
+            <thead><tr><th>Nome</th><th>Função</th><th>Turno</th><th>Disponível</th><th>Folgas</th><th>Quinzena</th><th>Telefone</th><th>Situação</th><th>Escalas</th><th className="c">Ações</th></tr></thead>
             <tbody>
               {list.map((p) => {
                 const used = catalog.usage.people[p.id] ?? 0;
                 return (
                   <tr key={p.id} className={p.active ? '' : 'row-off'}>
-                    <td>{p.name}</td>
+                    <td>{p.name}{p.cargo ? <div className="muted small">{p.cargo}</div> : null}</td>
                     <td><span className={`role-badge ${p.role}`}>{ROLE_LABEL[p.role]}</span></td>
                     <td>{p.shiftName}</td>
                     <td className="nowrap">{p.availStart === p.availEnd ? '24 horas' : `${p.availStart}–${p.availEnd}${crossesMidnight(p.availStart, p.availEnd) ? ' (+1)' : ''}`}</td>
+                    <td className="nowrap">{daysOffText(p.daysOff)}</td>
+                    <td>{p.quinzena ? <span className="badge badge-ok" title={p.quinzenaUntil ? `até ${p.quinzenaUntil.split('-').reverse().join('/')}` : ''}>Sim</span> : <span className="muted">—</span>}</td>
                     <td className="nowrap">{formatPhone(p.whatsapp)}</td>
                     <td><ActiveBadge active={p.active} /></td>
                     <td>{used}</td>
@@ -94,8 +98,18 @@ export function PessoasPage() {
 }
 
 function PersonForm({ initial, used, onClose, onSaved }: { initial: Form; used: boolean; onClose: () => void; onSaved: () => void }) {
-  const { toast, online } = useApp();
+  const { toast, online, catalog } = useApp();
   const [f, setF] = useState<Form>(initial);
+  const shifts = catalog?.settings.shifts ?? [];
+  const lines = new Map((catalog?.lines ?? []).map((l) => [l.id, l.code]));
+  const weekServices = (catalog?.services ?? []).filter((s) => s.active && s.weekday !== 0 && s.weekday !== 6)
+    .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  const svcLabel = (s: (typeof weekServices)[number]) => `${s.startTime}–${s.endTime} · linha ${lines.get(s.lineId) ?? '?'}${s.code ? ` · nº ${s.code}` : ''}`;
+  const pickShift = (name: string) => {
+    const sh = shifts.find((x) => x.name === name);
+    setF((x) => ({ ...x, shiftName: name, ...(sh ? { availStart: sh.start, availEnd: sh.end } : {}) }));
+  };
+  const toggleDay = (d: number) => setF((x) => ({ ...x, daysOff: (x.daysOff ?? []).includes(d) ? (x.daysOff ?? []).filter((y) => y !== d) : [...(x.daysOff ?? []), d].sort() }));
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -108,7 +122,11 @@ function PersonForm({ initial, used, onClose, onSaved }: { initial: Form; used: 
     if (phoneErr) { setErr(phoneErr); return; }
     setBusy(true);
     try {
-      const body = { name: f.name, role: f.role, shiftName: f.shiftName, availStart: f.availStart, availEnd: f.availEnd, whatsapp: f.whatsapp || null, active: f.active };
+      const body = {
+        name: f.name, role: f.role, shiftName: f.shiftName, availStart: f.availStart, availEnd: f.availEnd, whatsapp: f.whatsapp || null, active: f.active,
+        cargo: f.cargo ?? '', daysOff: f.daysOff ?? [], quinzena: !!f.quinzena, quinzenaUntil: f.quinzena ? f.quinzenaUntil || null : null,
+        prefAmServiceId: f.quinzena ? f.prefAmServiceId ?? null : null, prefPmServiceId: f.quinzena ? f.prefPmServiceId ?? null : null,
+      };
       if (f.id) await send('PUT', `/api/people/${f.id}`, body); else await send('POST', '/api/people', body);
       toast('Pessoa salva.');
       onSaved();
@@ -125,7 +143,17 @@ function PersonForm({ initial, used, onClose, onSaved }: { initial: Form; used: 
             <option value="motorista">Motorista</option><option value="cobrador">Cobrador</option>
           </select>
         </Field>
-        <Field label="Nome do turno"><input value={f.shiftName} onChange={(e) => set('shiftName', e.target.value)} placeholder="Ex.: Manhã" maxLength={60} /></Field>
+        <Field label="Cargo (opcional)" hint="Ex.: Motorista, Cobrador, Folguista"><input value={f.cargo ?? ''} onChange={(e) => set('cargo', e.target.value)} maxLength={60} /></Field>
+        <Field label="Turno" hint="Os turnos e horários são definidos em Configurações.">
+          <select value={shifts.some((x) => x.name === f.shiftName) ? f.shiftName : f.shiftName ? '__outro' : ''} onChange={(e) => e.target.value === '__outro' ? set('shiftName', f.shiftName || 'Outro') : pickShift(e.target.value)}>
+            <option value="">Escolha…</option>
+            {shifts.map((x) => <option key={x.name} value={x.name}>{x.name} ({x.start}–{x.end})</option>)}
+            <option value="__outro">Outro (digitar)</option>
+          </select>
+        </Field>
+        {f.shiftName && !shifts.some((x) => x.name === f.shiftName) && (
+          <Field label="Nome do turno"><input value={f.shiftName} onChange={(e) => set('shiftName', e.target.value)} maxLength={60} /></Field>
+        )}
         <div className="field-row">
           <Field label="Horário inicial"><input type="time" value={f.availStart} onChange={(e) => set('availStart', e.target.value)} /></Field>
           <Field label="Horário final"><input type="time" value={f.availEnd} onChange={(e) => set('availEnd', e.target.value)} /></Field>
@@ -133,6 +161,30 @@ function PersonForm({ initial, used, onClose, onSaved }: { initial: Form; used: 
         <p className="field-hint">
           O serviço inteiro precisa caber neste horário. Final menor que o inicial = atravessa a meia-noite (ex.: 18:00–01:00). Inicial igual ao final = disponível 24 horas.
         </p>
+        <Field label="Folgas fixas" hint="Dias em que a pessoa nunca é escalada (no 5x2, normalmente dois dias).">
+          <div className="dow-pick">{DOW.map((d, i) => (
+            <button type="button" key={d} className={(f.daysOff ?? []).includes(i) ? 'on' : ''} onClick={() => toggleDay(i)}>{d}</button>
+          ))}</div>
+        </Field>
+        <label className="check"><input type="checkbox" checked={!!f.quinzena} onChange={(e) => set('quinzena', e.target.checked)} /> <b>Quinzena</b> — trabalha de segunda a sexta em jornada dupla (manhã + tarde)</label>
+        {f.quinzena && (
+          <div className="quinzena-box">
+            <Field label="Serviço preferencial da manhã">
+              <select value={f.prefAmServiceId ?? ''} onChange={(e) => set('prefAmServiceId', e.target.value ? Number(e.target.value) : null)}>
+                <option value="">— escolha —</option>{weekServices.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}
+              </select>
+            </Field>
+            <Field label="Serviço preferencial da tarde">
+              <select value={f.prefPmServiceId ?? ''} onChange={(e) => set('prefPmServiceId', e.target.value ? Number(e.target.value) : null)}>
+                <option value="">— escolha —</option>{weekServices.map((s) => <option key={s.id} value={s.id}>{svcLabel(s)}</option>)}
+              </select>
+            </Field>
+            <Field label="Quinzena até (opcional)" hint="Depois desta data a pessoa volta ao normal.">
+              <input type="date" value={f.quinzenaUntil ?? ''} onChange={(e) => set('quinzenaUntil', e.target.value || null)} />
+            </Field>
+            {!weekServices.length && <p className="muted small">Cadastre os serviços dos dias úteis em Serviços para escolher os preferenciais.</p>}
+          </div>
+        )}
         <Field label="WhatsApp (opcional)" error={phoneErr} hint="Com código do país e DDD. Ex.: +55 11 98765-4321">
           <input type="tel" inputMode="tel" value={f.whatsapp ?? ''} onChange={(e) => set('whatsapp', e.target.value)} placeholder="+55 11 98765-4321" />
         </Field>
