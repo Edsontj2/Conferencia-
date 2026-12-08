@@ -236,14 +236,25 @@ textarea { width: 100%; }
 .toast-ok { background: #0f172a; }
 .toast-err { background: var(--err); }
 
-/* ===== Login ===== */
-.login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem;
-  background: radial-gradient(circle at 20% 10%, #1e3a8a 0%, #0f172a 55%); }
-.login { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: .9rem; padding: 2rem 1.75rem; border-radius: 18px; box-shadow: 0 25px 60px rgba(0, 0, 0, .35); border: 0; }
-.login-brand { display: flex; align-items: center; gap: .8rem; margin-bottom: .25rem; }
-.login-brand img { border-radius: 12px; }
-.login-brand h1 { font-size: 1.4rem; }
-.login-brand p { margin: 0; }
+/* ===== Login (minimalista) ===== */
+.lg { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem 1rem; background: #fff; }
+.lg-box { width: 100%; max-width: 340px; display: flex; flex-direction: column; align-items: stretch; gap: .9rem; }
+.lg-box > img { align-self: center; border-radius: 14px; margin-bottom: .2rem; }
+.lg-box h1 { margin: 0; text-align: center; font-size: 1.35rem; font-weight: 700; letter-spacing: -.02em; color: #0f172a; }
+.lg-sub { margin: -.55rem 0 .6rem; text-align: center; color: #94a3b8; font-size: .9rem; }
+.lg-field { display: flex; flex-direction: column; gap: .35rem; }
+.lg-field > span:first-child { font-size: .8rem; font-weight: 600; color: #475569; }
+.lg-field input { width: 100%; min-height: 46px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; padding: .6rem .8rem; font-size: 1rem; transition: border-color .15s, background .15s, box-shadow .15s; }
+.lg-field input:focus { outline: none; background: #fff; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .12); }
+.lg-pw { position: relative; display: block; }
+.lg-pw input { padding-right: 4.6rem; }
+.lg-pw button { position: absolute; right: .4rem; top: 50%; transform: translateY(-50%); border: 0; background: none; color: #64748b; font: inherit; font-size: .8rem; cursor: pointer; padding: .3rem .4rem; border-radius: 6px; }
+.lg-pw button:hover { color: #0f172a; background: #f1f5f9; }
+.lg-btn { margin-top: .3rem; min-height: 46px; border: 0; border-radius: 10px; background: #0f172a; color: #fff; font: inherit; font-weight: 600; font-size: 1rem; cursor: pointer; transition: background .15s; }
+.lg-btn:hover:not(:disabled) { background: #1e293b; }
+.lg-btn:disabled { opacity: .55; cursor: default; }
+.lg-msg { margin: 0; color: #b91c1c; font-size: .85rem; text-align: center; }
+.lg-foot { margin: .8rem 0 0; text-align: center; color: #94a3b8; font-size: .78rem; }
 
 /* Relatório (tela) */
 .report { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem; overflow-x: auto; box-shadow: var(--shadow); }
