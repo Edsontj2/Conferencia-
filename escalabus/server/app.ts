@@ -66,6 +66,7 @@ const personIn = z.object({
   cargo: z.string().trim().max(60).optional().default(''),
   daysOff: z.array(z.number().int().min(0).max(6)).max(6).optional().default([]),
   quinzena: z.boolean().optional().default(false),
+  folguista: z.boolean().optional().default(false),
   quinzenaUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   prefAmServiceId: z.number().int().nullable().optional(),
   prefPmServiceId: z.number().int().nullable().optional(),
@@ -230,7 +231,7 @@ export function createApp(opts: AppOptions) {
   registerWeekRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
   registerAssistantRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
   registerOccurrenceRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.username, parse);
-  registerNotificationRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.isAdmin);
+  registerNotificationRoutes(app, db, (req) => A(req).auth.mode as Mode, (req) => A(req).auth.isAdmin, (req) => A(req).auth.userId);
   registerPushRoutes(app, db, (req) => A(req).auth.userId, parse);
 
   /* ---------- usuários e acessos (somente administradores) ---------- */
@@ -320,9 +321,9 @@ export function createApp(opts: AppOptions) {
     const p = parse(personIn, req.body);
     const now = nowIso();
     const id = await data(req, (q) => one(q(`INSERT INTO people (name, role, shift_name, avail_start, avail_end, whatsapp, active, created_at, updated_at,
-      cargo, days_off, quinzena, quinzena_until, pref_am_service_id, pref_pm_service_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      cargo, days_off, quinzena, quinzena_until, pref_am_service_id, pref_pm_service_id, folguista) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       [p.name, p.role, p.shiftName, p.availStart, p.availEnd, p.whatsapp ? normalizePhone(p.whatsapp) : null, p.active ? 1 : 0, now, now,
-        p.cargo, p.daysOff.join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null])));
+        p.cargo, p.daysOff.join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null, p.folguista ? 1 : 0])));
     res.status(201).json({ id });
   });
   app.put('/api/people/:id', async (req, res) => {
@@ -335,9 +336,9 @@ export function createApp(opts: AppOptions) {
         throw new HttpError(409, 'Esta pessoa já aparece em escalas; a função não pode ser alterada. Cadastre uma nova pessoa e inative esta.');
       }
       await q(`UPDATE people SET name = ?, role = ?, shift_name = ?, avail_start = ?, avail_end = ?, whatsapp = ?, active = ?, updated_at = ?,
-        cargo = ?, days_off = ?, quinzena = ?, quinzena_until = ?, pref_am_service_id = ?, pref_pm_service_id = ? WHERE id = ?`,
+        cargo = ?, days_off = ?, quinzena = ?, quinzena_until = ?, pref_am_service_id = ?, pref_pm_service_id = ?, folguista = ? WHERE id = ?`,
         [p.name, p.role, p.shiftName, p.availStart, p.availEnd, p.whatsapp ? normalizePhone(p.whatsapp) : null, p.active ? 1 : 0, nowIso(),
-          p.cargo, [...new Set(p.daysOff)].sort().join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null, id]);
+          p.cargo, [...new Set(p.daysOff)].sort().join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null, p.folguista ? 1 : 0, id]);
     });
     res.json({ ok: true });
   });

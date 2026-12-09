@@ -12,7 +12,7 @@ export const mapPerson = (r: Row): Person => ({
   availStart: r.avail_start as string, availEnd: r.avail_end as string, whatsapp: (r.whatsapp as string) || null, active: b(r.active),
   cargo: (r.cargo as string) ?? '',
   daysOff: String(r.days_off ?? '').split(',').filter((x) => x !== '').map(Number).filter((x) => x >= 0 && x <= 6),
-  quinzena: b(r.quinzena), quinzenaUntil: (r.quinzena_until as string) || null,
+  quinzena: b(r.quinzena), quinzenaUntil: (r.quinzena_until as string) || null, folguista: b(r.folguista),
   prefAmServiceId: n(r.pref_am_service_id), prefPmServiceId: n(r.pref_pm_service_id),
 });
 export const mapLine = (r: Row): Line => ({ id: Number(r.id), code: r.code as string, description: (r.description as string) || null, active: b(r.active) });

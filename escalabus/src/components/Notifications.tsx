@@ -10,6 +10,10 @@ export interface Notice { id: string; level: 'err' | 'warn' | 'info'; title: str
 const SEEN_KEY = 'escalabus-notices-seen';
 const readSeen = (): string[] => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) ?? '[]') as string[]; } catch { return []; } };
 const writeSeen = (ids: string[]) => { try { localStorage.setItem(SEEN_KEY, JSON.stringify(ids.slice(-300))); } catch { /* sem armazenamento */ } };
+// avisos limpos: guardados no servidor (vale em todos os aparelhos); aqui fica a cópia para sumir na hora e para os avisos locais
+const GONE_KEY = 'escalabus-notices-cleared';
+const readGone = (): string[] => { try { return JSON.parse(localStorage.getItem(GONE_KEY) ?? '[]') as string[]; } catch { return []; } };
+const writeGone = (ids: string[]) => { try { localStorage.setItem(GONE_KEY, JSON.stringify(ids.slice(-300))); } catch { /* sem armazenamento */ } };
 const canNotify = () => typeof Notification !== 'undefined';
 const canPush = () => canNotify() && 'serviceWorker' in navigator && 'PushManager' in window;
 const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -35,6 +39,7 @@ export function NotificationBell({ className, primary = false }: { className: st
   const loc = useLocation();
   const [list, setList] = useState<Notice[]>([]);
   const [seen, setSeen] = useState<string[]>(readSeen);
+  const [gone, setGone] = useState<string[]>(readGone);
   const [open, setOpen] = useState(false);
   const [perm, setPerm] = useState(canNotify() ? Notification.permission : 'denied');
   const box = useRef<HTMLDivElement>(null);
@@ -53,7 +58,13 @@ export function NotificationBell({ className, primary = false }: { className: st
   useEffect(() => { void load(); }, [load, loc.pathname]);
   useEffect(() => { const t = setInterval(() => void load(), 120_000); return () => clearInterval(t); }, [load]);
 
-  const all = useMemo(() => [...local, ...list], [local, list]);
+  const all = useMemo(() => [...local, ...list].filter((n) => !gone.includes(n.id)), [local, list, gone]);
+  const clear = (ids: string[]) => {
+    if (!ids.length) return;
+    const next = [...new Set([...gone, ...ids])];
+    setGone(next); writeGone(next);
+    send('POST', '/api/notifications/dismiss', { ids }).catch(() => { /* offline: some só neste aparelho */ });
+  };
   const unread = all.filter((n) => !seen.includes(n.id));
 
   // mantém a assinatura de push sincronizada com o servidor (uma vez, num só sino)
@@ -101,7 +112,10 @@ export function NotificationBell({ className, primary = false }: { className: st
         <div className="nt-panel" role="dialog" aria-label="Notificações">
           <div className="nt-head">
             <strong>Notificações</strong>
-            {unread.length > 0 && <button className="link-btn" onClick={markAll}>Marcar como lidas</button>}
+            <span className="nt-actions">
+              {unread.length > 0 && <button className="link-btn" onClick={markAll}>Marcar como lidas</button>}
+              {all.length > 0 && <button className="link-btn" onClick={() => clear(all.map((n) => n.id))}>Limpar tudo</button>}
+            </span>
           </div>
           {all.length === 0 ? <p className="nt-empty"><Icon.check /> Tudo em dia. Nenhum aviso.</p> : (
             <ul className="nt-list">
@@ -111,6 +125,7 @@ export function NotificationBell({ className, primary = false }: { className: st
                     <span className={`nt-ic nt-${n.level}`}>{n.level === 'info' ? <Icon.calendar /> : <Icon.alert />}</span>
                     <span className="nt-text"><b>{n.title}</b><small>{n.text}</small></span>
                   </Link>
+                  <button className="nt-x" onClick={() => clear([n.id])} aria-label={`Limpar: ${n.title}`} title="Limpar este aviso">✕</button>
                 </li>
               ))}
             </ul>

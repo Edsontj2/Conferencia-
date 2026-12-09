@@ -62,6 +62,7 @@ const personInfo = (p: Person, monday: string) => ({
   id: p.id, nome: p.name, funcao: p.role, cargo: p.cargo || undefined, turno: p.shiftName, disponivel: `${p.availStart}-${p.availEnd}`, ativo: p.active,
   folgas_fixas: (p.daysOff ?? []).map((d) => SERVICE_DAY_LABEL[d]).join(', ') || 'nenhuma',
   quinzena: quinzenaOn(p, monday) ? `sim${p.quinzenaUntil ? ` até ${fmtDate(p.quinzenaUntil)}` : ''}` : 'não',
+  folguista: p.folguista ? 'sim (cobre as vagas que sobram)' : 'não',
 });
 
 const period = (a: { de?: string; ate?: string }, fallbackDays = 6) => {
@@ -177,7 +178,8 @@ async function runTool(q: Q, user: string, name: string, args: Record<string, un
       const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
       const funcao = str(args.funcao);
       const free = st.people.filter((p) => p.active && !busy.has(p.id) && !(p.daysOff ?? []).includes(wd) && (!funcao || p.role === funcao));
-      return { dia: dia(d), livres: free.length, lista: free.slice(0, MAX_ROWS).map((p) => ({ id: p.id, nome: p.name, funcao: p.role, turno: p.shiftName })) };
+      free.sort((x, y) => Number(!!y.folguista) - Number(!!x.folguista)); // folguistas primeiro
+      return { dia: dia(d), livres: free.length, lista: free.slice(0, MAX_ROWS).map((p) => ({ id: p.id, nome: p.name, funcao: p.role, turno: p.shiftName, folguista: !!p.folguista })) };
     }
     case 'situacao_das_escalas': {
       const { de, ate } = period(args as { de?: string; ate?: string }, 13);

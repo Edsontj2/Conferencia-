@@ -116,6 +116,8 @@ export function copyPrevious(slots: Entry[], prev: Entry[], ctx: RuleContext): {
       const pid = role === 'driver' ? pe.driverId : pe.conductorId;
       if (pid == null) continue;
       const p = ctx.people.get(pid);
+      // folguista não tem serviço fixo: a vaga volta a ser vaga e o gerador decide
+      if (p?.folguista) continue;
       const ok = !!p && !ctx.occ?.off.get(pid)?.has(e.date) && !isOutsideShift(e, p)
         && !candidateProblem(e, role, p, { settings: ctx.settings, confirmedIdx }, slots);
       if (!ok) { changed++; continue; }
