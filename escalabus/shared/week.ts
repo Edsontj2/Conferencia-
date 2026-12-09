@@ -332,15 +332,24 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
     }
   }
 
-  // 3b. sobras: no dia da dobra a pessoa pega uma vaga livre (no turno; se não houver, fora do turno)
+  // 3b. sobras: no dia da dobra a pessoa faz dois serviços. Pega uma vaga livre (no turno; se não houver, fora do turno);
+  // se o dia já está todo ocupado (semana repetida ou ajuste), assume a vaga de quem trabalha mais dias na semana —
+  // nunca uma vaga fixada a pedido. Quem sai fica livre para cobrir outras vagas.
   for (const [pid, ds] of input.doubles ?? []) {
     const p = pm.get(pid);
     if (!p?.active) continue;
     const role: AssignRole = p.role === 'motorista' ? 'driver' : 'conductor';
-    for (const d of ds) {
-      const day = sortWeek(entries.filter((e) => e.date === d && free(e, role)));
+    for (const d of [...ds].sort()) {
       while ((busy.get(pid)?.get(d)?.length ?? 0) < 2) {
-        const e = day.find((x) => free(x, role) && canTake(p, x, role, true)) ?? day.find((x) => free(x, role) && canTake(p, x, role, false));
+        const day = sortWeek(entries.filter((e) => e.date === d));
+        let e = day.find((x) => free(x, role) && canTake(p, x, role, true)) ?? day.find((x) => free(x, role) && canTake(p, x, role, false));
+        if (!e) {
+          const taken = (strict: boolean) => day
+            .filter((x) => !free(x, role) && !x.pinned && idOf(x, role) !== pid && canTake(p, x, role, strict))
+            .sort((x, y) => daysOf(idOf(y, role)!).size - daysOf(idOf(x, role)!).size || minutesOf(idOf(y, role)!) - minutesOf(idOf(x, role)!));
+          e = taken(true)[0] ?? taken(false)[0];
+          if (e) release(e, role);
+        }
         if (!e) break;
         assign(e, role, p);
       }
