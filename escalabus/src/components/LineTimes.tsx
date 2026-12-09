@@ -3,7 +3,7 @@ import { ApiError, send } from '../api';
 import { Modal } from './ui';
 import { readGtfsIndex, readGtfsTimes, type DayType, type GtfsIndex } from '../lib/gtfs';
 import { Field } from './ui';
-import { parseMoovitText, spreadTimes, type MoovitDay } from '../../shared/moovit';
+import { parseMoovitLineList, parseMoovitText, spreadTimes, type MoovitDay } from '../../shared/moovit';
 import type { Line } from '../../shared/types';
 
 export type TimesByDay = Record<DayType, { time: string; direction: string }[]>;
@@ -225,6 +225,65 @@ export function MoovitImport({ lines, times, initialCode, onClose, onDone }: {
           <button className={mode === 'mesclar' ? 'on' : ''} onClick={() => setMode('mesclar')}>Juntar com os atuais</button>
         </div>
       )}
+      {err && <div className="alert alert-err">{err}</div>}
+    </Modal>
+  );
+}
+
+const MOOVIT_BSB_LINES = 'https://moovitapp.com/index/pt-br/transporte_p%C3%BAblico-lines-Brasilia-1702-853015';
+
+/** Cadastra várias linhas de uma vez a partir da lista copiada da página de índice do Moovit. */
+export function MoovitLinesImport({ lines, onClose, onDone }: { lines: Line[]; onClose: () => void; onDone: (r: { created: number; updated: number }) => void }) {
+  const [text, setText] = useState('');
+  const [skip, setSkip] = useState<Set<string>>(new Set());
+  const [updateDesc, setUpdateDesc] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const items = useMemo(() => parseMoovitLineList(text), [text]);
+  const byCode = useMemo(() => new Map(lines.map((l) => [l.code.trim().toUpperCase(), l])), [lines]);
+  const chosen = items.filter((i) => !skip.has(i.code));
+  const novas = chosen.filter((i) => !byCode.has(i.code)).length;
+  const toggle = (c: string) => setSkip((s) => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
+
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try { onDone(await send<{ created: number; updated: number }>('POST', '/api/lines/bulk', { lines: chosen, updateDescriptions: updateDesc })); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : (e as Error).message); } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal title="Importar lista de linhas do Moovit" wide onClose={onClose} footer={<>
+      <button className="btn" onClick={onClose}>Fechar</button>
+      <button className="btn btn-primary" disabled={busy || !chosen.length} onClick={() => void save()}>Importar {chosen.length} linhas ({novas} novas)</button>
+    </>}>
+      <ol className="gtfs-steps">
+        <li>Abra a lista de linhas de Brasília no Moovit: <a href={MOOVIT_BSB_LINES} target="_blank" rel="noopener">abrir no Moovit ↗</a></li>
+        <li>Selecione tudo (<b>Ctrl+A</b> no computador, ou "Selecionar tudo" no celular), copie e cole abaixo. Se a lista tiver várias páginas ou empresas, cole uma de cada vez.</li>
+        <li>Confira as linhas reconhecidas e toque em <b>Importar</b>. Os horários de cada linha vêm depois, pelo botão "Importar do Moovit".</li>
+      </ol>
+      <Field label="Texto copiado do Moovit">
+        <textarea rows={7} value={text} onChange={(e) => { setText(e.target.value); setSkip(new Set()); }} placeholder="Cole aqui a lista de linhas…" />
+      </Field>
+      {text.trim() && !items.length && <p className="muted small">Nenhuma linha reconhecida. Cada linha precisa começar pelo código (ex.: 0.111 Rodoviária / Esplanada).</p>}
+      {items.length > 0 && (<>
+        <label className="check"><input type="checkbox" checked={updateDesc} onChange={(e) => setUpdateDesc(e.target.checked)} /> Atualizar a descrição das linhas já cadastradas (sem marcar, só preenche as que estão sem descrição)</label>
+        <div className="table-wrap mv-list"><table className="table">
+          <thead><tr><th><input type="checkbox" aria-label="Marcar todas" checked={!skip.size} onChange={(e) => setSkip(e.target.checked ? new Set() : new Set(items.map((i) => i.code)))} /></th><th>Código</th><th>Descrição</th><th>Situação</th></tr></thead>
+          <tbody>
+            {items.map((i) => {
+              const ex = byCode.get(i.code);
+              return (
+                <tr key={i.code} className={skip.has(i.code) ? 'muted' : ''}>
+                  <td><input type="checkbox" aria-label={`Importar ${i.code}`} checked={!skip.has(i.code)} onChange={() => toggle(i.code)} /></td>
+                  <td><b>{i.code}</b></td>
+                  <td>{i.description || <span className="muted">—</span>}</td>
+                  <td className="small">{!ex ? <span className="badge badge-ok">nova</span> : <span className="muted">já cadastrada</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table></div>
+      </>)}
       {err && <div className="alert alert-err">{err}</div>}
     </Modal>
   );

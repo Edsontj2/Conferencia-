@@ -577,6 +577,21 @@ describe('repetição da escala e faltas/sobras (alternância desligada)', () =>
     expect((await agent.get('/api/occurrences?from=2026-12-07&to=2026-12-13')).body).toEqual([]);
   });
 
+  it('lista de linhas do Moovit cria as novas e só preenche descrição vazia', async () => {
+    await post('/api/lines', { code: '0.783', description: null, active: true }).expect(201);
+    await post('/api/lines', { code: '0.111', description: 'Antiga', active: true }).expect(201);
+    const r = (await post('/api/lines/bulk', { lines: [
+      { code: '0.783', description: 'Sobradinho II / Rodoviária' },
+      { code: '0.111', description: 'Nova' },
+      { code: '110.2', description: 'W3 Sul' },
+    ] }).expect(200)).body;
+    expect(r).toEqual({ created: 1, updated: 1 });
+    const all = (await agent.get('/api/catalog')).body.lines as { code: string; description: string | null }[];
+    const d = Object.fromEntries(all.map((l) => [l.code, l.description]));
+    expect(d).toMatchObject({ '0.783': 'Sobradinho II / Rodoviária', '0.111': 'Antiga', '110.2': 'W3 Sul' });
+    expect((await post('/api/lines/bulk', { lines: [{ code: '0.111', description: 'Nova' }], updateDescriptions: true }).expect(200)).body).toEqual({ created: 0, updated: 1 });
+  });
+
   it('semana repete a anterior e ausência registrada tira só a pessoa do dia', async () => {
     const ids: Record<string, number> = {};
     for (const k of ['m1', 'm2', 'm3', 'c1', 'c2', 'c3']) {

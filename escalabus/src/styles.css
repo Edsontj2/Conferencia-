@@ -892,3 +892,6 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .pp-info b { font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pp-info span { font-size: .75rem; color: #64748b; }
 .pp-picked { display: flex; align-items: center; gap: .65rem; padding: .55rem .65rem; border-radius: 14px; background: rgba(99,102,241,.08); border: 1px solid rgba(99,102,241,.25); }
+/* importação da lista de linhas do Moovit */
+.mv-list { max-height: 300px; overflow-y: auto; margin-top: .5rem; }
+.mv-list tr.muted td { opacity: .5; }

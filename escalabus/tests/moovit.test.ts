@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMoovitText, spreadTimes } from '../shared/moovit';
+import { parseMoovitLineList, parseMoovitText, spreadTimes } from '../shared/moovit';
 
 describe('Moovit (texto colado)', () => {
   it('lê código, descrição, faixas por dia e partidas', () => {
@@ -34,5 +34,24 @@ Sábado
   it('gera partidas pela frequência, inclusive após a meia-noite', () => {
     expect(spreadTimes('05:00', '06:00', 30)).toEqual(['05:00', '05:30', '06:00']);
     expect(spreadTimes('23:30', '00:30', 30)).toEqual(['23:30', '00:00', '00:30']);
+  });
+});
+
+describe('parseMoovitLineList', () => {
+  it('lê código e nome na mesma linha ou em linhas seguidas', () => {
+    const r = parseMoovitLineList(`Linhas de ônibus em Brasília
+0.111 Rodoviária do Plano Piloto / Esplanada
+Linha 110.2 - Rodoviária / W3 Sul
+147.1
+Taguatinga Norte - Rodoviária
+05:30 - 22:00
+0.111 repetida
+3101`);
+    expect(r).toEqual([
+      { code: '0.111', description: 'Rodoviária do Plano Piloto / Esplanada' },
+      { code: '110.2', description: 'Rodoviária / W3 Sul' },
+      { code: '147.1', description: 'Taguatinga Norte - Rodoviária' },
+      { code: '3101', description: '' },
+    ]);
   });
 });
