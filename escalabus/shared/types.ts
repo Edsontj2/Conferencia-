@@ -24,6 +24,8 @@ export interface Person {
   quinzena?: boolean;
   /** Último dia da quinzena (AAAA-MM-DD); vazio = sem data final. */
   quinzenaUntil?: string | null;
+  /** Folguista: sem serviço fixo; cobre as vagas que sobram na escala. */
+  folguista?: boolean;
   prefAmServiceId?: number | null;
   prefPmServiceId?: number | null;
 }

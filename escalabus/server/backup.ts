@@ -27,7 +27,7 @@ const nid = id.nullable();
 const schemas = {
   settings: z.object({ key: z.string(), value: z.string() }),
   people: z.object({ id, name: z.string().min(1), role: z.enum(['motorista', 'cobrador']), shift_name: z.string(), avail_start: hm, avail_end: hm, whatsapp: z.string().nullable(), active: bool01, created_at: ts, updated_at: ts,
-    cargo: z.string().default(''), days_off: z.string().default(''), quinzena: bool01.default(0), quinzena_until: z.string().nullable().default(null),
+    cargo: z.string().default(''), days_off: z.string().default(''), quinzena: bool01.default(0), quinzena_until: z.string().nullable().default(null), folguista: bool01.default(0),
     pref_am_service_id: nid.default(null), pref_pm_service_id: nid.default(null) }),
   line_times: z.object({ id, line_id: id, day_type: z.enum(['util', 'sabado', 'domingo']), time: hm, direction: z.string().default(''), source: z.string().default('manual') }),
   week_schedules: z.object({ id, monday: date, status: z.enum(['rascunho', 'confirmada', 'cancelada']), version: z.number().int(), source: z.string().default('manual'), notes: z.string().nullable(), created_at: ts, updated_at: ts, updated_by: z.string().nullable().default(null), confirmed_at: z.string().nullable(), cancelled_at: z.string().nullable() }),

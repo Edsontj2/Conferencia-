@@ -54,12 +54,26 @@ export async function employeeNotices(q: Q, today: string): Promise<Notice[]> {
   return out;
 }
 
-export function registerNotificationRoutes(app: Express, db: Database, mode: (req: Request) => Mode, isAdmin: (req: Request) => boolean) {
+export function registerNotificationRoutes(app: Express, db: Database, mode: (req: Request) => Mode, isAdmin: (req: Request) => boolean,
+  userId: (req: Request) => number) {
   app.get('/api/notifications', async (req, res) => {
     const today = typeof req.query.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.today) ? req.query.today : todayLocal();
     const list = await db.tx(mode(req), (q) => buildNotices(q, today));
     if (isAdmin(req) && mode(req) === 'real') list.push(...await db.tx('real', (q) => employeeNotices(q, today)));
+    // tira os avisos que o usuário limpou (cada aviso tem id fixo; um aviso novo tem outro id e volta a aparecer)
+    const gone = new Set((await db.tx('real', (q) => q<{ notice_id: string }>('SELECT notice_id FROM notice_dismissed WHERE user_id = ?', [userId(req)]))).map((r) => r.notice_id));
     const order = { err: 0, warn: 1, info: 2 };
-    res.json(list.sort((a, b) => order[a.level] - order[b.level]));
+    res.json(list.filter((n) => !gone.has(n.id)).sort((a, b) => order[a.level] - order[b.level]));
+  });
+  /** Limpar avisos: some do sino deste usuário em todos os aparelhos. */
+  app.post('/api/notifications/dismiss', async (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? (req.body.ids as unknown[]).filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 200).slice(0, 300) : [];
+    const uid = userId(req);
+    await db.tx('real', async (q) => {
+      for (const id of ids) await q('INSERT INTO notice_dismissed (user_id, notice_id, at) VALUES (?, ?, ?) ON CONFLICT (user_id, notice_id) DO NOTHING', [uid, id, new Date().toISOString()]);
+      // guarda só os últimos 90 dias
+      await q('DELETE FROM notice_dismissed WHERE user_id = ? AND at < ?', [uid, new Date(Date.now() - 90 * 86400_000).toISOString()]);
+    });
+    res.json({ ok: true, cleared: ids.length });
   });
 }

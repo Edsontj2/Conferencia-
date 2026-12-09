@@ -186,4 +186,21 @@ CREATE TABLE push_sent (
 );
 `,
   },
+  {
+    name: '008_data_folguista', scope: 'data', sql: `
+-- Folguista: não tem serviço fixo; cobre as vagas que sobram (folgas, ausências, sobras).
+ALTER TABLE people ADD COLUMN folguista smallint NOT NULL DEFAULT 0 CHECK (folguista IN (0, 1));
+`,
+  },
+  {
+    name: '009_auth_notice_dismissed', scope: 'auth', sql: `
+-- Avisos que o usuário limpou (some do sino em todos os aparelhos dele).
+CREATE TABLE notice_dismissed (
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  notice_id text NOT NULL,
+  at text NOT NULL,
+  PRIMARY KEY (user_id, notice_id)
+);
+`,
+  },
 ];

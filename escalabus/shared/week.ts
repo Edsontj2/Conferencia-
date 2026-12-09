@@ -205,8 +205,9 @@ function rng(seed: number) {
  *  1. fixações pedidas (usuário/assistente) — valem mesmo fora do turno;
  *  2. quinzena — a pessoa faz manhã + tarde nos serviços preferenciais, segunda a sexta;
  *  3. repete a última escala — cada um no mesmo serviço do mesmo dia, se as regras dele não mudaram;
- *  4. titulares — serviço ainda vazio recebe a mesma pessoa a semana toda;
- *  5. folguistas — vagas restantes (folgas, ausências) com quem tem sobra no dia e depois quem tem menos horas.
+ *  4. titulares — serviço ainda vazio recebe a mesma pessoa a semana toda (folguistas ficam de fora);
+ *  5. folguistas — vagas restantes (folgas, ausências) com quem tem sobra no dia, depois quem é folguista
+ *     e, se ainda faltar, quem tem menos horas.
  */
 export function generateWeek(input: WeekGenInput): WeekGenResult {
   const rand = rng(input.seed ?? Date.now());
@@ -326,6 +327,8 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
         const pid = role === 'driver' ? prev.driverId : prev.conductorId;
         if (pid == null || !free(e, role)) continue;
         const p = pm.get(pid);
+        // folguista não tem serviço fixo: não repete a vaga que cobriu na semana anterior
+        if (p?.folguista) continue;
         // quem já dobrava neste dia na escala anterior continua dobrando (até o limite configurado)
         if (p?.active && canTake(p, e, role, true, false, input.settings.maxServicesPerDay)) { assign(e, role, p); kept++; } else changed++;
       }
@@ -374,6 +377,7 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
       };
       let best: Person | null = null; let bestScore = 0;
       for (const p of people) {
+        if (p.folguista) continue; // folguista não vira titular de serviço
         const sc = score(p);
         if (sc > bestScore) { best = p; bestScore = sc; }
       }
@@ -382,13 +386,14 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
     }
   }
 
-  // 5. folguistas: vagas restantes — primeiro quem tem sobra (dobra) no dia, depois quem tem menos horas
+  // 5. folguistas: vagas restantes — primeiro quem tem sobra (dobra) no dia, depois os folguistas,
+  //    e só então quem tem menos horas (para nenhuma vaga ficar vazia)
   let unfilled = 0;
   for (const e of sortWeek(entries)) {
     for (const role of ROLES) {
       if (!free(e, role)) continue;
       const pick = (strict: boolean) => people.filter((p) => canTake(p, e, role, strict))
-        .map((p) => ({ p, k: (doubles(p.id, e.date) ? -1e6 : 0) + minutesOf(p.id) + rand() * 30 })).sort((a, b) => a.k - b.k)[0]?.p;
+        .map((p) => ({ p, k: (doubles(p.id, e.date) ? -1e6 : 0) + (p.folguista ? -1e5 : 0) + minutesOf(p.id) + rand() * 30 })).sort((a, b) => a.k - b.k)[0]?.p;
       const p = pick(true) ?? pick(false);
       if (p) assign(e, role, p); else unfilled++;
     }

@@ -1041,3 +1041,10 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .gs-text b { font-size: .87rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gs-text small { font-size: .74rem; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gs-empty { padding: .8rem; color: #64748b; font-size: .85rem; text-align: center; }
+.badge-folga { margin-left: .35rem; background: rgba(139, 92, 246, .12); color: #6d28d9; border-color: rgba(139, 92, 246, .25); }
+/* limpar avisos */
+.nt-actions { display: inline-flex; gap: .8rem; }
+.nt-list li { position: relative; }
+.nt-list li > a { padding-right: 2.2rem; }
+.nt-x { position: absolute; top: 50%; right: .45rem; transform: translateY(-50%); width: 26px; height: 26px; border-radius: 50%; border: 0; background: transparent; color: #94a3b8; cursor: pointer; font-size: .8rem; display: grid; place-items: center; opacity: .65; }
+.nt-x:hover, .nt-x:focus-visible { opacity: 1; background: rgba(148, 163, 184, .18); color: #475569; }
