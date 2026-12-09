@@ -895,3 +895,20 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 /* importação da lista de linhas do Moovit */
 .mv-list { max-height: 300px; overflow-y: auto; margin-top: .5rem; }
 .mv-list tr.muted td { opacity: .5; }
+/* barra lateral sem barra de rolagem: some a barra e compacta em telas mais baixas para tudo caber */
+.sb-nav { scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior: contain; }
+.sb-nav::-webkit-scrollbar { display: none; width: 0; height: 0; }
+@media (min-width: 961px) and (max-height: 940px) {
+  .sb-profile { flex-direction: row; text-align: left; gap: .7rem; padding: .6rem .6rem .75rem; }
+  .sb-profile .sb-user-text { align-items: flex-start; }
+  .sb-profile .avatar-lg { width: 42px; height: 42px; font-size: .9rem; box-shadow: 0 0 0 3px rgba(99, 102, 241, .25); }
+  .sb-nav { padding: .55rem .8rem; }
+  .sb-link { padding: .5rem .95rem; margin-bottom: 1px; }
+  .sb-footer { padding: .5rem .8rem .7rem; }
+}
+@media (min-width: 961px) and (max-height: 760px) {
+  .sb-brand { padding-top: .7rem; padding-bottom: .2rem; }
+  .sb-profile { display: none; }
+  .sb-link { padding: .4rem .95rem; font-size: .88rem; }
+  .sb-footer .btn { margin-bottom: .3rem; padding-block: .4rem; }
+}
