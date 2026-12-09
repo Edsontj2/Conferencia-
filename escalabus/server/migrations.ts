@@ -203,4 +203,16 @@ CREATE TABLE notice_dismissed (
 );
 `,
   },
+  {
+    name: '010_data_occurrences_dedupe', scope: 'data', sql: `
+-- Limpa registros repetidos de faltas e sobras (a partir de agora o sistema não deixa duplicar):
+-- 1) cópias exatas: fica a mais antiga;
+DELETE FROM occurrences o USING occurrences d
+  WHERE o.person_id = d.person_id AND o.kind = d.kind AND o.date_from = d.date_from AND o.date_to = d.date_to
+    AND COALESCE(o.double_date, '') = COALESCE(d.double_date, '') AND o.id > d.id;
+-- 2) ausência dentro da folga de uma sobra da mesma pessoa: a sobra já cobre.
+DELETE FROM occurrences a USING occurrences s
+  WHERE a.kind = 'ausencia' AND s.kind = 'sobra' AND a.person_id = s.person_id AND s.date_from <= a.date_from AND s.date_to >= a.date_to;
+`,
+  },
 ];
