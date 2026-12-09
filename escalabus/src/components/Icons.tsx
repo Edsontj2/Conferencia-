@@ -37,6 +37,8 @@ export const Icon = {
   user: () => <Svg size={16}><circle cx="12" cy="8" r="4" /><path d="M4 21c1-4 4-6 8-6s7 2 8 6" /></Svg>,
   chart: () => <Svg><path d="M5 21V10M12 21V4M19 21v-7" /></Svg>,
   bell: () => <Svg><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z" /><path d="M10 20a2 2 0 0 0 4 0" /></Svg>,
+  chat: () => <Svg><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 13.5z" /><path d="M8.5 8.5h7M8.5 11.5h4.5" /></Svg>,
+  send: () => <Svg><path d="M4 12 20 4l-6 16-3-7z" /><path d="m11 13 9-9" /></Svg>,
   arrowRight: () => <Svg><path d="M5 12h14M13 6l6 6-6 6" /></Svg>,
   grid: () => <Svg><rect x="4" y="4" width="7" height="7" rx="2" /><rect x="13" y="4" width="7" height="7" rx="2" /><rect x="4" y="13" width="7" height="7" rx="2" /><rect x="13" y="13" width="7" height="7" rx="2" /></Svg>,
   chevronRight: () => <Svg><path d="m9 18 6-6-6-6" /></Svg>,

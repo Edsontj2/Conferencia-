@@ -5,6 +5,7 @@ import { InstallButton } from './InstallButton';
 import { Icon } from './Icons';
 import { Logo } from './Logo';
 import { NotificationBell } from './Notifications';
+import { AssistantChat } from './AssistantPanel';
 import { fmtDateTime } from './ui';
 import { blankPerson, PersonForm } from '../pages/Pessoas';
 import { BusForm, LineForm } from '../pages/Linhas';
@@ -147,6 +148,7 @@ export function Layout() {
         <main className="content">
           <Outlet />
         </main>
+        <AssistantChat />
       </div>
 
       <nav className="tabbar no-print" aria-label="Navegação rápida">

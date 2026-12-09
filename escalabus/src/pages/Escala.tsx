@@ -1,30 +1,76 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import jspreadsheet from 'jspreadsheet-ce';
+import 'jspreadsheet-ce/dist/jspreadsheet.css';
+import 'jsuites/dist/jsuites.css';
 import { ApiError, getCached, get, recallLast, rememberLast, send } from '../api';
 import { useApp } from '../state';
 import { Empty, Field, fmtDateTime, IssuesPanel, Modal, StatusBadge } from '../components/ui';
-import { personOptions, SwapDialog } from '../components/EntryEditor';
 import { WhatsAppDialog } from '../components/WhatsAppDialog';
 import { Icon } from '../components/Icons';
-import { IconAction, PageHeader } from '../components/PageHeader';
+import { PageHeader } from '../components/PageHeader';
+import { nameEditor } from './Semana';
 import { buildPdf, pdfFileName } from '../pdf';
+import { downloadBlob, renderSheetsPng, type ImageSheet } from '../lib/scheduleImage';
 import type { GenerateResponse, WeekendData } from '../types';
-import type { AssignRole, Entry, Issue, Schedule } from '../../shared/types';
+import type { Bus, Entry, Issue, Line, Person, Schedule } from '../../shared/types';
 import { buildContextMaps, canConfirm, hasErrors, validateSchedule, type RuleContext } from '../../shared/rules';
 import { compareEntries, newId } from '../../shared/generator';
 import { indexOccurrences } from '../../shared/occurrences';
-import { addDays, crossesMidnight, dayLabel, fmtDate, isSaturday, isValidDate, nextSaturday, sundayOf, todayLocal, weekendSaturdayOf } from '../../shared/time';
+import { addDays, dayLabel, fmtDate, fmtHours, isSaturday, isValidDate, nextSaturday, serviceMinutes, sundayOf, todayLocal, weekendSaturdayOf } from '../../shared/time';
 
 interface Working { entries: Entry[]; dirty: boolean; fromProposal: boolean }
-const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
-/** Cor da faixa lateral por turno (cartões no celular). */
-function shiftTone(name: string) {
-  const n = name.toLowerCase();
-  if (n.includes('manh')) return 'tone-green';
-  if (n.includes('tard')) return 'tone-amber';
-  if (n.includes('noit')) return 'tone-purple';
-  return 'tone-blue';
+// colunas da planilha (iguais às da escala da semana)
+const C = { seq: 0, bus: 1, start: 2, line: 3, end: 4, hours: 5, driver: 6, conductor: 7, shift: 8, id: 9, service: 10 } as const;
+type Cell = string | number | boolean | null | undefined;
+const str = (v: Cell) => (v == null ? '' : String(v)).trim();
+const normHM = (v: string) => { const m = /^(\d{1,2})\s*[:hH.]?\s*(\d{2})$/.exec(v.trim()); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : v.trim(); };
+const hoursOf = (a: string, b: string) => { const m = serviceMinutes(a, b); return m ? fmtHours(m) : ''; };
+const up = (v: string) => v.trim().toUpperCase();
+
+function toRows(entries: Entry[], date: string): Cell[][] {
+  return entries.filter((e) => e.date === date).map((e, i) => [
+    i + 1, e.busFleet, e.startTime, e.lineCode, e.endTime, hoursOf(e.startTime, e.endTime), e.driverName, e.conductorName, e.shiftName, e.id, e.serviceId ?? '',
+  ]);
+}
+
+interface Lookup { lines: Map<string, Line>; buses: Map<string, Bus>; drivers: Map<string, Person>; conductors: Map<string, Person> }
+
+/** Linhas da planilha -> serviços da escala (código da linha, número do carro e nomes viram os ids do cadastro). */
+function fromRows(rows: Cell[][], date: string, prev: Map<string, Entry>, lk: Lookup): Entry[] {
+  const out: Entry[] = [];
+  for (const r of rows) {
+    if ([C.bus, C.start, C.line, C.end, C.driver, C.conductor].every((i) => !str(r[i]))) continue;
+    const id = str(r[C.id]) || newId();
+    const old = prev.get(id);
+    const line = lk.lines.get(up(str(r[C.line])));
+    const bus = lk.buses.get(up(str(r[C.bus])));
+    const dn = up(str(r[C.driver])), cn = up(str(r[C.conductor]));
+    const driver = lk.drivers.get(dn), conductor = lk.conductors.get(cn);
+    out.push({
+      id, date, serviceId: str(r[C.service]) ? Number(r[C.service]) : old?.serviceId ?? null,
+      lineId: line?.id ?? null, lineCode: line?.code ?? str(r[C.line]), lineDescription: line?.description ?? null,
+      busId: bus?.id ?? null, busFleet: bus?.fleetNumber ?? str(r[C.bus]), busPlate: bus?.plate ?? '',
+      startTime: normHM(str(r[C.start])), endTime: normHM(str(r[C.end])), shiftName: str(r[C.shift]),
+      driverId: driver?.id ?? null, driverName: driver?.name ?? dn,
+      conductorId: conductor?.id ?? null, conductorName: conductor?.name ?? cn,
+    });
+  }
+  return out;
+}
+
+/** Avisos de digitação: nome, linha ou carro que não existem no cadastro (o servidor não guarda o que não reconhece). */
+function typingIssues(entries: Entry[]): Issue[] {
+  const out: Issue[] = [];
+  for (const e of entries) {
+    const at = `${fmtDate(e.date).slice(0, 5)} ${e.startTime}`;
+    if (e.lineCode && e.lineId == null) out.push({ code: 'LINE_NOT_FOUND', severity: 'error', entryId: e.id, message: `${at}: linha "${e.lineCode}" não está cadastrada.` });
+    if (e.busFleet && e.busId == null) out.push({ code: 'BUS_NOT_FOUND', severity: 'error', entryId: e.id, message: `${at}: carro "${e.busFleet}" não está cadastrado.` });
+    if (e.driverName && e.driverId == null) out.push({ code: 'PERSON_NOT_FOUND', severity: 'error', entryId: e.id, role: 'driver', message: `${at}: motorista "${e.driverName}" não está no cadastro.` });
+    if (e.conductorName && e.conductorId == null) out.push({ code: 'PERSON_NOT_FOUND', severity: 'error', entryId: e.id, role: 'conductor', message: `${at}: cobrador "${e.conductorName}" não está no cadastro.` });
+  }
+  return out;
 }
 
 export function EscalaPage() {
@@ -43,13 +89,13 @@ export function EscalaPage() {
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [working, setWorking] = useState<Working | null>(null);
   const [proposal, setProposal] = useState<GenerateResponse | null>(null);
-  const [swapping, setSwapping] = useState<Entry | null>(null);
   const [reasonFor, setReasonFor] = useState<null | 'save' | 'cancel'>(null);
   const [serverIssues, setServerIssues] = useState<Issue[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [showAudit, setShowAudit] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
-  const [tab, setTab] = useState<'sat' | 'sun'>('sat');
+  const [activeDay, setActiveDay] = useState(0);
+  const [rev, setRev] = useState(0); // recria a planilha quando os dados mudam por fora (sortear, carregar, descartar)
   const [wa, setWa] = useState(false);
 
   const load = useCallback(async (sat: string) => {
@@ -59,6 +105,7 @@ export function EscalaPage() {
       setData(r.data); setSavedAt(r.savedAt); setFromCache(r.fromCache);
       rememberLast('saturday', sat);
     } catch (e) { setData(null); setLoadErr((e as Error).message); }
+    setRev((x) => x + 1);
   }, []);
 
   useEffect(() => {
@@ -84,39 +131,38 @@ export function EscalaPage() {
     };
   }, [catalog, data, saturday, schedule]);
 
-  const shown: Entry[] = working?.entries ?? proposal?.entries ?? schedule?.entries ?? [];
+  const shown: Entry[] = useMemo(() => working?.entries ?? proposal?.entries ?? schedule?.entries ?? [], [working, proposal, schedule]);
   const issues = useMemo(() => {
     if (!ctx) return data?.issues ?? [];
     if (!working && !proposal && !schedule) return validateSchedule([], ctx).filter((i) => i.severity === 'warning');
-    return validateSchedule(shown, ctx);
+    const typed = typingIssues(shown);
+    // o que foi digitado e não existe no cadastro aparece uma vez só (sem repetir "vaga sem preenchimento")
+    const typedKeys = new Set(typed.map((i) => `${i.entryId}|${i.role ?? ''}`));
+    return [...typed, ...validateSchedule(shown, ctx).filter((i) => !(i.code === 'UNFILLED' && typedKeys.has(`${i.entryId}|${i.role ?? ''}`)))];
   }, [ctx, shown, working, proposal, schedule, data]);
-  const issuesByEntry = useMemo(() => {
-    const m = new Map<string, Issue[]>();
-    for (const i of issues) if (i.entryId) m.set(i.entryId, [...(m.get(i.entryId) ?? []), i]);
-    return m;
-  }, [issues]);
+
+  const lookup: Lookup | null = useMemo(() => {
+    if (!catalog) return null;
+    const ppl = (role: string) => new Map(catalog.people.filter((p) => p.role === role).map((p) => [up(p.name), p]));
+    return {
+      lines: new Map(catalog.lines.map((l) => [up(l.code), l])),
+      buses: new Map(catalog.buses.map((b) => [up(b.fleetNumber), b])),
+      drivers: ppl('motorista'), conductors: ppl('cobrador'),
+    };
+  }, [catalog]);
+
+  const people = catalog?.people ?? [];
+  const drivers = useMemo(() => people.filter((p) => p.active && p.role === 'motorista').map((p) => p.name).sort(), [people]);
+  const conductors = useMemo(() => people.filter((p) => p.active && p.role === 'cobrador').map((p) => p.name).sort(), [people]);
+
+  if (!catalog || !lookup) return <p>Carregando…</p>;
 
   const st = schedule?.status;
-  const editable = online && !busy && st !== 'cancelada' && (st !== 'confirmada' || unlocked);
-  const historyCounts = data?.context.historyCounts ?? {};
-
-  // Opções de motorista/cobrador por linha da tabela (com o motivo de quem não pode)
-  const options = useMemo(() => {
-    const m = new Map<string, { driver: ReturnType<typeof personOptions>; conductor: ReturnType<typeof personOptions> }>();
-    if (!ctx || !catalog || !editable) return m;
-    for (const e of shown) {
-      m.set(e.id, {
-        driver: personOptions(e, 'driver', shown, ctx, catalog, historyCounts),
-        conductor: personOptions(e, 'conductor', shown, ctx, catalog, historyCounts),
-      });
-    }
-    return m;
-  }, [shown, ctx, catalog, editable, historyCounts]);
-
-  if (!catalog) return <p>Carregando…</p>;
-
+  const editable = online && st !== 'cancelada' && (st !== 'confirmada' || unlocked);
   const sat = saturday, sun = sundayOf(saturday);
-  const confirmLeave = () => !(working?.dirty || proposal) || confirm('Há alterações não salvas nesta escala. Descartar?');
+  const dates = [sat, sun];
+  const pending = !!(working?.dirty || proposal);
+  const confirmLeave = () => !pending || confirm('Há alterações não salvas nesta escala. Descartar?');
   const goTo = (s: string) => { if (!confirmLeave()) return; setSaturday(s); };
   const onDate = (v: string) => {
     if (!isValidDate(v)) return;
@@ -132,30 +178,26 @@ export function EscalaPage() {
       if (e.status === 409) void load(saturday);
     } else toast(String(e), 'err');
   };
+  const run = async (label: string, fn: () => Promise<void>) => {
+    setBusy(label); setServerIssues(null);
+    try { await fn(); } catch (e) { fail(e); } finally { setBusy(null); }
+  };
 
-  /** Toda alteração na tabela passa por aqui: cria a cópia de trabalho e marca como não salva. */
-  const mutate = (fn: (es: Entry[]) => Entry[]) => {
-    setWorking((w) => ({
-      entries: fn(w?.entries ?? proposal?.entries ?? schedule?.entries ?? []).sort(compareEntries),
-      dirty: true,
-      fromProposal: w?.fromProposal ?? !!proposal,
-    }));
+  /** Alteração feita fora da planilha (sortear, montar, limpar): recria a planilha com o resultado. */
+  const replace = (next: Entry[]) => {
+    setWorking((w) => ({ entries: [...next].sort(compareEntries), dirty: true, fromProposal: w?.fromProposal ?? !!proposal }));
+    setProposal(null); setRev((x) => x + 1);
+  };
+  /** Alteração digitada na planilha: não reordena nem recria, só guarda. */
+  const onSheet = (next: Entry[]) => {
+    setWorking((w) => ({ entries: next, dirty: true, fromProposal: w?.fromProposal ?? !!proposal }));
     setProposal(null);
   };
-  const patch = (id: string, p: Partial<Entry>) => mutate((es) => es.map((e) => (e.id === id ? { ...e, ...p } : e)));
-  const setPerson = (e: Entry, role: AssignRole, value: string) => {
-    const pid = value ? Number(value) : null;
-    const name = catalog.people.find((x) => x.id === pid)?.name ?? '';
-    patch(e.id, role === 'driver' ? { driverId: pid, driverName: name } : { conductorId: pid, conductorName: name });
-  };
-  const addRow = (date: string) => mutate((es) => [...es, {
-    id: newId(), date, serviceId: null, lineId: null, lineCode: '', lineDescription: null, busId: null, busFleet: '', busPlate: '',
-    startTime: '05:00', endTime: '11:00', shiftName: 'Manhã', driverId: null, driverName: '', conductorId: null, conductorName: '',
-  }]);
+
   const fromTemplates = () => {
     const lines = new Map(catalog.lines.map((l) => [l.id, l]));
     const buses = new Map(catalog.buses.map((b) => [b.id, b]));
-    mutate(() => catalog.services.filter((s) => s.active && (s.weekday === 0 || s.weekday === 6) && lines.get(s.lineId)?.active && (s.busId == null || buses.get(s.busId)?.active)).map((s) => {
+    replace(catalog.services.filter((s) => s.active && (s.weekday === 0 || s.weekday === 6) && lines.get(s.lineId)?.active && (s.busId == null || buses.get(s.busId)?.active)).map((s) => {
       const bus = s.busId == null ? undefined : buses.get(s.busId);
       const l = lines.get(s.lineId)!;
       return {
@@ -166,27 +208,24 @@ export function EscalaPage() {
     }));
   };
 
-  const generate = async () => {
+  const generate = () => {
     if (working?.dirty && !confirm('Descartar as alterações e sortear uma nova proposta?')) return;
-    setBusy(true); setServerIssues(null);
-    try {
+    void run('Montando a escala…', async () => {
       const r = await send<GenerateResponse>('POST', '/api/schedules/generate', { saturday });
-      setProposal(r); setWorking(null);
+      setProposal(r); setWorking(null); setRev((x) => x + 1);
       if (r.entries.length === 0) toast('Nenhum serviço ativo cadastrado para este fim de semana.', 'err');
-      else if (r.basedOn) toast(`Partiu da escala de ${fmtDate(r.basedOn)}: ${r.kept ?? 0} vaga(s) repetidas${r.changed ? `, ${r.changed} mudaram por regra (folga, ausência, sobra, turno)` : ''}.`);
-    } catch (e) { fail(e); } finally { setBusy(false); }
+      else if (r.basedOn) toast(`Partiu da escala de ${fmtDate(r.basedOn)}: ${r.kept ?? 0} vaga(s) repetidas${r.changed ? `, ${r.changed} mudaram por regra (folga, ausência, sobra, turno)` : ''}. Revise e salve.`);
+      else toast(r.unfilled.length ? `${r.unfilled.length} vaga(s) sem gente disponível.` : 'Todas as vagas preenchidas. Revise e salve.');
+    });
   };
 
-  const persist = async (entries: Entry[], reason?: string) => {
-    setBusy(true); setServerIssues(null);
-    try {
-      if (!schedule) await send<Schedule>('POST', '/api/schedules', { saturday, entries });
-      else await send<Schedule>('PUT', `/api/schedules/${schedule.id}`, { entries, version: schedule.version, reason: reason ?? null });
-      toast(schedule?.status === 'confirmada' ? 'Alterações salvas e registradas.' : 'Escala salva.');
-      setWorking(null); setProposal(null); setUnlocked(false);
-      await load(saturday);
-    } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+  const persist = (entries: Entry[], reason?: string) => run('Salvando…', async () => {
+    if (!schedule) await send<Schedule>('POST', '/api/schedules', { saturday, entries });
+    else await send<Schedule>('PUT', `/api/schedules/${schedule.id}`, { entries, version: schedule.version, reason: reason ?? null });
+    toast(schedule?.status === 'confirmada' ? 'Alterações salvas e registradas.' : 'Escala do fim de semana salva.');
+    setWorking(null); setProposal(null); setUnlocked(false);
+    await load(saturday);
+  });
 
   const save = async () => {
     const entries = working?.entries ?? proposal?.entries;
@@ -197,33 +236,29 @@ export function EscalaPage() {
   };
 
   const discard = () => {
-    if ((working?.dirty || proposal) && !confirm('Descartar as alterações não salvas?')) return;
-    setWorking(null); setProposal(null); setUnlocked(false); setServerIssues(null);
+    if (pending && !confirm('Descartar as alterações não salvas?')) return;
+    setWorking(null); setProposal(null); setUnlocked(false); setServerIssues(null); setRev((x) => x + 1);
   };
 
-  const doConfirm = async () => {
+  const doConfirm = () => {
     if (!schedule || !confirm('Confirmar a escala? Ela passa a valer para a regra de alternância dos próximos fins de semana.')) return;
-    setBusy(true); setServerIssues(null);
-    try {
+    void run('Confirmando…', async () => {
       await send('POST', `/api/schedules/${schedule.id}/confirm`, { version: schedule.version });
       toast('Escala confirmada.');
       await load(saturday);
-    } catch (e) { fail(e); } finally { setBusy(false); }
+    });
   };
 
-  const doCancel = async (reason: string) => {
+  const doCancel = (reason: string) => run('Cancelando…', async () => {
     if (!schedule) return;
-    setBusy(true);
-    try {
-      await send('POST', `/api/schedules/${schedule.id}/cancel`, { version: schedule.version, reason });
-      toast('Escala cancelada. Ela fica no histórico e não conta para as restrições.');
-      await load(saturday);
-    } catch (e) { fail(e); } finally { setBusy(false); }
-  };
+    await send('POST', `/api/schedules/${schedule.id}/cancel`, { version: schedule.version, reason });
+    toast('Escala cancelada. Ela fica no histórico e não conta para as restrições.');
+    await load(saturday);
+  });
 
   const clearPeople = () => {
     if (!confirm('Limpar todos os motoristas e cobradores desta escala? Linhas, ônibus e horários são mantidos.')) return;
-    mutate((es) => es.map((e) => ({ ...e, driverId: null, driverName: '', conductorId: null, conductorName: '' })));
+    replace(shown.map((e) => ({ ...e, driverId: null, driverName: '', conductorId: null, conductorName: '' })));
   };
 
   const exportPdf = () => {
@@ -233,230 +268,95 @@ export function EscalaPage() {
       .save(pdfFileName([sat, sun], me?.mode === 'demo'));
   };
 
-  const pending = !!(working?.dirty || proposal);
-  const errorsCount = issues.filter((i) => i.severity === 'error').length;
-  const openCount = issues.filter((i) => i.severity === 'incomplete').length;
-  const confirmBlocked = !schedule || hasErrors(issues) || !canConfirm(issues) || pending;
-  const dayDate = tab === 'sat' ? sat : sun;
-  const list = shown.filter((e) => e.date === dayDate);
-  const satN = shown.filter((e) => e.date === sat).length;
-  const sunN = shown.filter((e) => e.date === sun).length;
-  const [ys, ms, ds] = sat.split('-').map(Number);
-  const [yu, mu, du] = sun.split('-').map(Number);
-  const rangeText = ms === mu ? `${ds} e ${du} de ${MESES[ms - 1]} de ${ys}` : `${ds} de ${MESES[ms - 1]} e ${du} de ${MESES[mu - 1]} de ${yu}`;
-
-  const lineOptions = (cur: number | null) => catalog.lines.filter((l) => l.active || l.id === cur);
-  const busOptions = (cur: number | null) => catalog.buses.filter((b) => b.active || b.id === cur);
-  const shiftNames = [...new Set([...catalog.services.map((s) => s.shiftName), 'Manhã', 'Tarde', 'Noite'])];
-
-  const personSelect = (e: Entry, role: AssignRole, roleIssues: Issue[]) => {
-    const value = role === 'driver' ? e.driverId : e.conductorId;
-    const name = role === 'driver' ? e.driverName : e.conductorName;
-    const err = roleIssues.some((i) => i.severity === 'error');
-    const cls = `chip-cell ${role === 'driver' ? 'chip-blue' : 'chip-amber'} ${!value ? 'chip-empty' : ''} ${err ? 'chip-err' : ''}`;
-    if (!editable) return <span className={cls}>{name || 'Vaga aberta'}</span>;
-    const opts = options.get(e.id)?.[role] ?? [];
-    return (
-      <select className={cls} value={value ?? ''} onChange={(ev) => setPerson(e, role, ev.target.value)} title={roleIssues.map((i) => i.message).join('\n')}>
-        <option value="">— vaga aberta —</option>
-        {value != null && !opts.some((o) => o.person.id === value) && <option value={value}>{name}</option>}
-        {opts.map(({ person: p, problem, outside }) => (
-          <option key={p.id} value={p.id} disabled={!!problem && p.id !== value}>
-            {p.name}{problem ? ` — ${problem}` : outside ? ' (fora do turno)' : ''}
-          </option>
-        ))}
-      </select>
-    );
-  };
-
-  const cells = (e: Entry) => ({
-    line: editable ? (
-      <select className="cell-input" value={e.lineId ?? ''} onChange={(ev) => {
-        const l = catalog.lines.find((x) => x.id === Number(ev.target.value));
-        patch(e.id, { lineId: l?.id ?? null, lineCode: l?.code ?? '', lineDescription: l?.description ?? null });
-      }}>
-        <option value="">—</option>
-        {lineOptions(e.lineId).map((l) => <option key={l.id} value={l.id}>{l.code}</option>)}
-      </select>
-    ) : <strong>{e.lineCode || '—'}</strong>,
-    bus: editable ? (
-      <select className="cell-input" value={e.busId ?? ''} onChange={(ev) => {
-        const b = catalog.buses.find((x) => x.id === Number(ev.target.value));
-        patch(e.id, { busId: b?.id ?? null, busFleet: b?.fleetNumber ?? '', busPlate: b?.plate ?? '' });
-      }}>
-        <option value="">a definir</option>
-        {busOptions(e.busId).map((b) => <option key={b.id} value={b.id}>{b.fleetNumber}{b.plate ? ` - ${b.plate}` : ''}</option>)}
-      </select>
-    ) : <span>{e.busFleet ? `${e.busFleet}${e.busPlate ? ` - ${e.busPlate}` : ''}` : <span className="muted">a definir</span>}</span>,
-    time: editable ? (
-      <span className="time-pair">
-        <input className="cell-input" type="time" value={e.startTime} onChange={(ev) => ev.target.value && patch(e.id, { startTime: ev.target.value })} />
-        <span>-</span>
-        <input className="cell-input" type="time" value={e.endTime} onChange={(ev) => ev.target.value && patch(e.id, { endTime: ev.target.value })} />
-      </span>
-    ) : <span className="nowrap">{e.startTime} - {e.endTime}{crossesMidnight(e.startTime, e.endTime) ? ' (+1)' : ''}</span>,
-    shift: editable ? (
-      <input className="cell-input" list="shift-list" value={e.shiftName} onChange={(ev) => patch(e.id, { shiftName: ev.target.value })} />
-    ) : <span>{e.shiftName}</span>,
+  const sheetsFor = (idx: number[]): ImageSheet[] => idx.map((i) => {
+    const date = dates[i];
+    return {
+      title: `ESCALA ${dayLabel(date).toUpperCase()} ${fmtDate(date).replace(/\//g, '-')}`,
+      subtitle: catalog.settings.companyName,
+      rows: shown.filter((e) => e.date === date).map((e, k) => ({
+        seq: String(k + 1), bus: e.busFleet, start: e.startTime, line: e.lineCode, end: e.endTime, hours: hoursOf(e.startTime, e.endTime),
+        driver: e.driverName, conductor: e.conductorName, mark: !e.driverName || !e.conductorName ? 'vacancy' : undefined,
+      })),
+    };
+  });
+  const image = (which: 'day' | 'weekend') => run('Gerando imagem…', async () => {
+    const blob = await renderSheetsPng(sheetsFor(which === 'day' ? [activeDay] : [0, 1]), `Gerada em ${new Date().toLocaleString('pt-BR')} · EscalaBus`);
+    downloadBlob(blob, which === 'day' ? `escala-${dates[activeDay]}.png` : `escala-fim-de-semana-${sat}.png`);
   });
 
-  const actions = (e: Entry) => editable ? (
-    <span className="row-actions">
-      <select className="cell-input day-select" value={e.date} onChange={(ev) => patch(e.id, { date: ev.target.value })} title="Dia do serviço">
-        <option value={sat}>Sáb</option><option value={sun}>Dom</option>
-      </select>
-      <IconAction kind="edit" title="Trocar com outra vaga" onClick={() => setSwapping(e)} disabled={shown.length < 2}><Icon.swap /></IconAction>
-      <IconAction kind="danger" title="Remover serviço" onClick={() => { if (confirm('Remover este serviço da escala?')) mutate((es) => es.filter((x) => x.id !== e.id)); }}><Icon.trash /></IconAction>
-    </span>
-  ) : null;
+  const errorsCount = issues.filter((i) => i.severity === 'error').length;
+  const vacancies = issues.filter((i) => i.code === 'UNFILLED').length;
+  const openCount = issues.filter((i) => i.severity === 'incomplete').length;
+  const confirmBlocked = !schedule || hasErrors(issues) || !canConfirm(issues) || pending;
+  const satN = shown.filter((e) => e.date === sat).length;
+  const sunN = shown.filter((e) => e.date === sun).length;
 
   return (
-    <div className="escala">
-      <PageHeader
-        title="Escala de Trabalho"
-        subtitle="Gere e gerencie as escalas de motoristas e cobradores"
-        right={
-          <div className="date-card">
-            <button className="ia ia-neutral" onClick={() => goTo(addDays(sat, -7))} aria-label="Fim de semana anterior"><Icon.chevronLeft /></button>
-            <label className="date-card-body" title="Escolher outra data">
-              <span className="date-card-icon"><Icon.calendar /></span>
-              <span>
-                <strong>Sábado e Domingo</strong>
-                <span>{rangeText}</span>
-              </span>
-              <input type="date" value={sat} onChange={(ev) => onDate(ev.target.value)} aria-label="Escolher sábado" />
-            </label>
-            <button className="ia ia-neutral" onClick={() => goTo(addDays(sat, 7))} aria-label="Próximo fim de semana"><Icon.chevronRight /></button>
-          </div>
-        }
-      />
+    <div className="semana escala">
+      <PageHeader title="Escala do fim de semana" subtitle={`Sábado ${fmtDate(sat)} e domingo ${fmtDate(sun)} · ${satN} serviços no sábado, ${sunN} no domingo`}
+        right={<>
+          <button className="btn" onClick={() => goTo(addDays(sat, -7))} title="Fim de semana anterior"><Icon.chevronLeft /></button>
+          <input type="date" className="week-pick" value={sat} onChange={(e) => onDate(e.target.value)} aria-label="Escolher sábado" />
+          <button className="btn" onClick={() => goTo(addDays(sat, 7))} title="Próximo fim de semana"><Icon.chevronRight /></button>
+        </>} />
 
+      <div className="wk-bar no-print">
+        <div className="wk-status">
+          {schedule ? <StatusBadge status={schedule.status} /> : <span className="badge badge-off">Sem escala</span>}
+          {schedule && <span className="muted small">v{schedule.version} · atualizada {fmtDateTime(schedule.updatedAt)}</span>}
+          {proposal && <span className="badge badge-rascunho">Sorteio não salvo</span>}
+          {working?.dirty && <span className="badge badge-rascunho">Alterações não salvas</span>}
+          {fromCache && <span className="muted small">Cópia offline de {fmtDateTime(savedAt)}</span>}
+          {busy && <span className="muted small">{busy}</span>}
+        </div>
+        <div className="wk-actions">
+          <button className="btn" disabled={!online || !!busy || st === 'confirmada'} onClick={generate}
+            title={st === 'confirmada' ? 'Escala já confirmada: use "Editar escala confirmada"' : ''}><Icon.shuffle /> Gerar automaticamente</button>
+          {!schedule && !pending && online && <button className="btn" onClick={fromTemplates}>Montar com os serviços cadastrados</button>}
+          <button className="btn" disabled={!editable || !shown.length || !!busy} onClick={clearPeople}><Icon.trash /> Limpar pessoas</button>
+          <button className="btn" disabled={!shown.length || !!busy} onClick={() => void image('day')}><Icon.image /> Imagem do dia</button>
+          <button className="btn" disabled={!shown.length || !!busy} onClick={exportPdf}><Icon.pdf /> PDF</button>
+          <button className="btn btn-whatsapp" disabled={!shown.length} onClick={() => setWa(true)}><Icon.whatsapp /> WhatsApp</button>
+          {schedule && <button className="btn btn-ghost" onClick={() => setShowAudit(true)}>Registro</button>}
+          {st === 'confirmada' && !unlocked && !pending
+            ? <button className="btn" disabled={!online} onClick={() => { setUnlocked(true); setRev((x) => x + 1); }}><Icon.edit /> Editar escala confirmada</button>
+            : st !== 'confirmada' && <button className="btn btn-success" disabled={!online || !!busy || confirmBlocked} onClick={doConfirm}
+                title={pending ? 'Salve antes de confirmar' : confirmBlocked ? 'Preencha todas as vagas e corrija os conflitos' : ''}><Icon.check /> Confirmar</button>}
+          {schedule && !pending && me?.isAdmin && <button className="btn btn-danger-ghost" disabled={!online || !!busy} onClick={() => setReasonFor('cancel')}><Icon.trash /> Cancelar</button>}
+          {pending && <button className="btn" onClick={discard}>Descartar</button>}
+          <button className="btn btn-primary" disabled={!online || !!busy || !pending || errorsCount > 0 || (st === 'confirmada' && !canConfirm(issues))} onClick={() => void save()}
+            title={errorsCount ? 'Corrija os erros (em vermelho) para salvar' : ''}>{st === 'confirmada' ? 'Salvar alterações' : 'Salvar'}</button>
+        </div>
+      </div>
       {loadErr && <div className="alert alert-err">{loadErr}</div>}
 
-      <div className="action-row no-print">
-        <button className="btn btn-primary btn-lg" disabled={!online || busy || st === 'confirmada'} onClick={() => void generate()}
-          title={st === 'confirmada' ? 'Escala já confirmada: use "Editar escala confirmada"' : ''}>
-          <Icon.shuffle /> Gerar Escala Aleatória <Icon.shuffle />
-        </button>
-        <button className="btn btn-lg" disabled={!editable || shown.length === 0} onClick={clearPeople}><Icon.trash /> Limpar Escala</button>
-        <button className="btn btn-lg" disabled={shown.length === 0} onClick={exportPdf}><Icon.pdf /> Exportar PDF</button>
-        <button className="btn btn-lg btn-whatsapp" disabled={shown.length === 0} onClick={() => setWa(true)}><Icon.whatsapp /> Enviar no WhatsApp</button>
+      <div className="wk-kpis">
+        <div><strong>{shown.length}</strong><span>serviços</span></div>
+        <div className={vacancies ? 'warn' : ''}><strong>{vacancies}</strong><span>vagas vazias</span></div>
+        <div className={errorsCount ? 'bad' : ''}><strong>{errorsCount}</strong><span>erros</span></div>
+        <div className={openCount ? 'warn' : ''}><strong>{openCount}</strong><span>pendências</span></div>
       </div>
 
-      <div className="status-row no-print">
-        {schedule ? <StatusBadge status={schedule.status} /> : <span className="badge badge-off">Sem escala salva</span>}
-        {schedule && <span className="muted small">v{schedule.version} · atualizada {fmtDateTime(schedule.updatedAt)}</span>}
-        {proposal && <span className="badge badge-rascunho">Sorteio não salvo</span>}
-        {fromCache && <span className="muted small">Cópia offline de {fmtDateTime(savedAt)}</span>}
-        <span className="spacer" />
-        {!schedule && !pending && online && <button className="btn btn-sm" onClick={fromTemplates}>Montar com os serviços cadastrados</button>}
-        {st === 'rascunho' && !pending && (
-          <button className="btn btn-sm btn-success" disabled={busy || confirmBlocked || !online} onClick={() => void doConfirm()}
-            title={confirmBlocked ? 'Preencha todas as vagas e corrija os conflitos' : ''}><Icon.check /> Confirmar escala</button>
-        )}
-        {st === 'confirmada' && !unlocked && !pending && <button className="btn btn-sm" disabled={!online} onClick={() => setUnlocked(true)}><Icon.edit /> Editar escala confirmada</button>}
-        {schedule && <button className="btn btn-sm btn-ghost" onClick={() => setShowAudit(true)}>Registro de alterações</button>}
-        {schedule && !pending && <button className="btn btn-sm btn-danger-ghost" disabled={!online || busy} onClick={() => setReasonFor('cancel')}>Cancelar escala</button>}
-      </div>
-
-      {st === 'confirmada' && unlocked && !pending && <div className="alert alert-info">Edição liberada: altere direto na tabela. Ao salvar, informe o motivo (fica registrado).</div>}
+      {st === 'confirmada' && unlocked && !pending && <div className="alert alert-info">Edição liberada: altere direto na planilha. Ao salvar, informe o motivo (fica registrado).</div>}
       {proposal && <ProposalSummary p={proposal} />}
+
+      {data && !shown.length && !busy && (
+        <div className="empty">
+          Ainda não há escala deste fim de semana. Use <b>Gerar automaticamente</b>, <b>Montar com os serviços cadastrados</b> ou digite/cole direto na planilha abaixo.
+        </div>
+      )}
+      {data && (
+        <WeekendSheet key={`${sat}-${rev}-${editable ? 1 : 0}`} dates={dates} entries={shown} issues={issues} readOnly={!editable}
+          drivers={drivers} conductors={conductors} lookup={lookup} onChange={onSheet} onDay={setActiveDay} />
+      )}
+      <p className="muted small" style={{ marginTop: '.5rem' }}>
+        Funciona como no Excel: setas, Tab e Enter navegam; Ctrl+C / Ctrl+V copiam e colam (inclusive do Excel); Ctrl+Z / Ctrl+Y desfazem e refazem;
+        clique com o botão direito para inserir/excluir linhas ou ordenar. Os nomes, linhas e carros precisam existir no cadastro.
+        Cores: <span className="wk-legend bad">erro</span> <span className="wk-legend warn">aviso</span> <span className="wk-legend vac">vaga vazia</span>
+      </p>
       <IssuesPanel issues={issues} />
       {serverIssues && hasErrors(serverIssues) && <IssuesPanel title="Validação do servidor" issues={serverIssues.filter((i) => i.severity !== 'warning')} />}
 
-      <div className="sheet">
-        <div className="day-tabs" role="tablist">
-          <button role="tab" aria-selected={tab === 'sat'} className={tab === 'sat' ? 'active' : ''} onClick={() => setTab('sat')}>
-            Sábado ({fmtDate(sat).slice(0, 5)}) <span className="count">{satN}</span>
-          </button>
-          <button role="tab" aria-selected={tab === 'sun'} className={tab === 'sun' ? 'active' : ''} onClick={() => setTab('sun')}>
-            Domingo ({fmtDate(sun).slice(0, 5)}) <span className="count">{sunN}</span>
-          </button>
-        </div>
-
-        {list.length === 0 && !editable ? <Empty>{schedule || proposal ? 'Nenhum serviço neste dia.' : 'Gere a escala ou monte-a com os serviços cadastrados.'}</Empty> : (
-          <>
-            <div className="table-wrap escala-table">
-              <table className="table sheet-table">
-                <colgroup><col className="c-n" /><col className="c-line" /><col className="c-bus" /><col className="c-time" /><col className="c-shift" /><col /><col /><col className="c-act" /></colgroup>
-                <thead><tr><th className="c">#</th><th>Linha</th><th>Ônibus</th><th>Horário</th><th>Turno</th><th>Motorista</th><th>Cobrador</th><th className="c">Ações</th></tr></thead>
-                <tbody>
-                  {list.map((e, i) => {
-                    const iss = issuesByEntry.get(e.id) ?? [];
-                    const c = cells(e);
-                    const rowErr = iss.some((x) => x.severity === 'error' && !x.role);
-                    return (
-                      <tr key={e.id} className={rowErr ? 'row-err' : ''} title={iss.filter((x) => !x.role).map((x) => x.message).join('\n')}>
-                        <td className="c muted">{i + 1}</td>
-                        <td>{c.line}</td>
-                        <td>{c.bus}</td>
-                        <td>{c.time}</td>
-                        <td>{c.shift}</td>
-                        <td>{personSelect(e, 'driver', iss.filter((x) => x.role === 'driver'))}</td>
-                        <td>{personSelect(e, 'conductor', iss.filter((x) => x.role === 'conductor'))}</td>
-                        <td className="c">{actions(e) ?? <span className="muted small">—</span>}</td>
-                      </tr>
-                    );
-                  })}
-                  {list.length === 0 && <tr><td colSpan={8} className="muted c">Nenhum serviço neste dia.</td></tr>}
-                </tbody>
-              </table>
-              {editable && <button className="add-row" onClick={() => addRow(dayDate)}><Icon.plus /> Adicionar serviço</button>}
-            </div>
-
-            <div className="entry-cards">
-              {list.map((e) => {
-                const iss = issuesByEntry.get(e.id) ?? [];
-                const c = cells(e);
-                return (
-                  <div key={e.id} className={`entry-card ${shiftTone(e.shiftName)}`}>
-                    <div className="ec-top">
-                      <span className="ec-time">{e.startTime} - {e.endTime}</span>
-                      {actions(e)}
-                    </div>
-                    {editable ? (
-                      <div className="ec-grid">
-                        <label>Linha{c.line}</label><label>Ônibus{c.bus}</label>
-                        <label>Horário{c.time}</label><label>Turno{c.shift}</label>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="ec-line">Linha {e.lineCode}</div>
-                        <div className="muted small">{e.busFleet ? `${e.busFleet}${e.busPlate ? ` - ${e.busPlate}` : ''}` : 'carro a definir'} · {e.shiftName}</div>
-                      </>
-                    )}
-                    <div className="ec-people">
-                      <span className="ec-ico blue"><Icon.user /></span>{personSelect(e, 'driver', iss.filter((x) => x.role === 'driver'))}
-                      <span className="ec-ico amber"><Icon.user /></span>{personSelect(e, 'conductor', iss.filter((x) => x.role === 'conductor'))}
-                    </div>
-                    {iss.length > 0 && <ul className="small entry-issues">{iss.map((x, k) => <li key={k} className={x.severity === 'error' ? 'cell-err' : ''}>{x.message}</li>)}</ul>}
-                  </div>
-                );
-              })}
-              {editable && <button className="btn btn-block" onClick={() => addRow(dayDate)}><Icon.plus /> Adicionar serviço</button>}
-            </div>
-          </>
-        )}
-        <datalist id="shift-list">{shiftNames.map((s) => <option key={s} value={s} />)}</datalist>
-      </div>
-
-      {pending && (
-        <div className="save-bar no-print">
-          <div className="save-bar-text">
-            <strong>{proposal ? 'Sorteio não salvo' : 'Alterações não salvas'}</strong>
-            <span>{errorsCount ? `${errorsCount} regra(s) violada(s) — corrija para salvar` : openCount ? `${openCount} pendência(s): pode salvar como rascunho` : 'Tudo certo'}</span>
-          </div>
-          <button className="btn" onClick={discard}>Descartar</button>
-          <button className="btn btn-primary" disabled={busy || !online || errorsCount > 0 || (st === 'confirmada' && !canConfirm(issues))} onClick={() => void save()}>
-            {st === 'confirmada' ? 'Salvar alterações' : schedule ? 'Salvar rascunho' : 'Salvar escala'}
-          </button>
-        </div>
-      )}
-
-      {swapping && ctx && (
-        <SwapDialog source={swapping} entries={shown} ctx={ctx} onClose={() => setSwapping(null)}
-          onApply={(next, label) => { mutate(() => next); setSwapping(null); toast(`Troca de ${label} aplicada. Salve para gravar.`); }} />
-      )}
       {reasonFor && (
         <ReasonDialog
           title={reasonFor === 'cancel' ? 'Cancelar escala' : 'Salvar alterações na escala confirmada'}
@@ -468,6 +368,141 @@ export function EscalaPage() {
       {showAudit && schedule && <AuditDialog scheduleId={schedule.id} onClose={() => setShowAudit(false)} />}
       {wa && <WhatsAppDialog saturday={sat} entries={shown} recipients={catalog.recipients} companyName={catalog.settings.companyName} demo={me?.mode === 'demo'} onClose={() => setWa(false)} />}
     </div>
+  );
+}
+
+/* ---------------- Planilha (uma aba por dia), igual à da semana ---------------- */
+function WeekendSheet({ dates, entries, issues, readOnly, drivers, conductors, lookup, onChange, onDay }: {
+  dates: string[]; entries: Entry[]; issues: Issue[]; readOnly: boolean; drivers: string[]; conductors: string[]; lookup: Lookup;
+  onChange: (e: Entry[]) => void; onDay: (i: number) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const sheets = useRef<ReturnType<typeof jspreadsheet> | null>(null);
+  const prev = useRef(new Map(entries.map((e) => [e.id, e])));
+  const guard = useRef(false);
+
+  const collect = useCallback(() => {
+    const ws = sheets.current;
+    if (!ws) return [];
+    const all: Entry[] = [];
+    ws.forEach((w, i) => {
+      const rows = w.getData() as Cell[][];
+      const list = fromRows(rows, dates[i], prev.current, lookup);
+      // linhas novas recebem um id fixo (coluna oculta) e a numeração SEQ acompanha a ordem
+      let k = 0;
+      guard.current = true;
+      const ih = w.ignoreHistory; w.ignoreHistory = true;
+      rows.forEach((r, y) => {
+        if ([C.bus, C.start, C.line, C.end, C.driver, C.conductor].every((c) => !str(r[c]))) { if (str(r[C.seq])) w.setValueFromCoords(C.seq, y, '', true); return; }
+        const e = list[k++];
+        if (e && str(r[C.id]) !== e.id) w.setValueFromCoords(C.id, y, e.id, true);
+        if (str(r[C.seq]) !== String(k)) w.setValueFromCoords(C.seq, y, k, true);
+      });
+      w.ignoreHistory = ih;
+      guard.current = false;
+      all.push(...list);
+    });
+    prev.current = new Map(all.map((e) => [e.id, e]));
+    return all;
+  }, [dates, lookup]);
+
+  useEffect(() => {
+    if (!host.current) return;
+    const columns = [
+      { title: 'SEQ', width: 56, align: 'center' as const, readOnly: true },
+      { title: 'CARRO', width: 86, align: 'center' as const },
+      { title: 'HORA', width: 70, align: 'center' as const },
+      { title: 'LINHA', width: 80, align: 'center' as const },
+      { title: 'REND.', width: 70, align: 'center' as const },
+      { title: 'JORNADA', width: 78, align: 'center' as const, readOnly: true },
+      { title: 'MOTORISTA', width: 220, type: nameEditor('we-drivers'), align: 'left' as const },
+      { title: 'COBRADOR', width: 220, type: nameEditor('we-conductors'), align: 'left' as const },
+      { title: 'TURNO', width: 110, align: 'left' as const },
+      { title: 'id', type: 'hidden' as const },
+      { title: 'serviço', type: 'hidden' as const },
+    ];
+    const ws = jspreadsheet(host.current, {
+      tabs: true,
+      toolbar: !readOnly,
+      worksheets: dates.map((d) => ({
+        worksheetName: `${dayLabel(d)} ${fmtDate(d).slice(0, 5)}`,
+        data: toRows(entries, d),
+        columns,
+        minDimensions: [11, Math.max(20, entries.filter((e) => e.date === d).length + 8)] as [number, number],
+        tableOverflow: true, tableHeight: '62vh', tableWidth: '100%',
+        columnSorting: true, search: true, filters: true, freezeColumns: 0,
+        editable: !readOnly, allowInsertColumn: false, allowDeleteColumn: false, allowRenameColumn: false, allowManualInsertColumn: false,
+      })),
+      onchange: (w, _cell, x, y) => {
+        if (guard.current) return;
+        const col = Number(x);
+        if (col === C.start || col === C.end) {
+          const row = w.getRowData(Number(y)) as Cell[];
+          guard.current = true;
+          const ih = w.ignoreHistory; w.ignoreHistory = true;
+          w.setValueFromCoords(C.hours, Number(y), hoursOf(normHM(str(row[C.start])), normHM(str(row[C.end]))), true);
+          w.ignoreHistory = ih;
+          guard.current = false;
+        }
+      },
+      onafterchanges: () => { if (!guard.current) onChange(collect()); },
+      oninsertrow: () => onChange(collect()),
+      ondeleterow: () => onChange(collect()),
+      onsort: () => onChange(collect()),
+      onpaste: () => onChange(collect()),
+      onundo: () => onChange(collect()),
+      onredo: () => onChange(collect()),
+    } as Parameters<typeof jspreadsheet>[1]);
+    sheets.current = ws;
+    const tabs = host.current.querySelectorAll('.jtabs-headers > div');
+    tabs.forEach((t, i) => t.addEventListener('click', () => onDay(i)));
+    return () => { if (host.current) jspreadsheet.destroy(host.current as never, true); sheets.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // cores das células conforme as regras (motorista/cobrador por papel; linha e carro quando o erro é do serviço)
+  useEffect(() => {
+    const ws = sheets.current;
+    if (!ws) return;
+    const sev = new Map<string, string>();
+    const put = (k: string, v: string) => { if (sev.get(k) !== 'bad') sev.set(k, v); };
+    for (const i of issues) {
+      if (!i.entryId) continue;
+      const v = i.code === 'UNFILLED' ? 'vac' : i.severity === 'error' ? 'bad' : i.severity === 'incomplete' ? 'vac' : 'warn';
+      if (i.role) put(`${i.entryId}|${i.role}`, v);
+      else if (i.code.startsWith('LINE') || i.code === 'NO_LINE') put(`${i.entryId}|line`, v);
+      else if (i.code.startsWith('BUS') || i.code === 'NO_BUS') put(`${i.entryId}|bus`, v);
+      else put(`${i.entryId}|row`, v);
+    }
+    const BG: Record<string, string> = { bad: '#fecaca', warn: '#fef3c7', vac: '#fee2e2', '': '' };
+    guard.current = true;
+    ws.forEach((w) => {
+      const rows = w.getData() as Cell[][];
+      const styles: Record<string, string> = {};
+      rows.forEach((r, y) => {
+        const id = str(r[C.id]);
+        const empty = [C.start, C.line, C.driver, C.conductor].every((i) => !str(r[i]));
+        const row = sev.get(`${id}|row`) ?? '';
+        const cellsOf: [number, string][] = [[C.driver, 'driver'], [C.conductor, 'conductor'], [C.line, 'line'], [C.bus, 'bus'], [C.start, 'row'], [C.end, 'row']];
+        for (const [col, key] of cellsOf) {
+          let k = key === 'row' ? row : sev.get(`${id}|${key}`) ?? '';
+          if (!k && !empty && (col === C.driver || col === C.conductor) && !str(r[col])) k = 'vac';
+          styles[jspreadsheet.helpers.getCellNameFromCoords(col, y)] = `background-color:${BG[k] || 'transparent'}`;
+        }
+      });
+      const ih = w.ignoreHistory; w.ignoreHistory = true;
+      w.setStyle(styles, null, null, true);
+      w.ignoreHistory = ih;
+    });
+    guard.current = false;
+  }, [issues, entries]);
+
+  return (
+    <>
+      <datalist id="we-drivers">{drivers.map((n) => <option key={n} value={n} />)}</datalist>
+      <datalist id="we-conductors">{conductors.map((n) => <option key={n} value={n} />)}</datalist>
+      <div ref={host} className="wk-sheet" />
+    </>
   );
 }
 
