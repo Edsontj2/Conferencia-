@@ -7,8 +7,11 @@
 #   sudo bash instalar.sh
 #
 # Opções (variáveis antes do comando):
-#   PUBLICO=sim   abre na internet pelo Tailscale Funnel (sem perguntar)
-#   PUBLICO=nao   só na rede Tailscale (sem perguntar)
+#   ACESSO=cloudflare  domínio próprio pelo Cloudflare Tunnel (ex.: DOMINIO=escala.suaempresa.com.br)
+#   ACESSO=funnel      internet pelo Tailscale Funnel (endereço *.ts.net)
+#   ACESSO=tailscale   só na rede Tailscale
+#   ACESSO=local       só na rede local, por http (sem app instalável)
+#   TROCAR_TOKEN=1     pede de novo o token do Cloudflare Tunnel
 set -euo pipefail
 
 REPO="${REPO:-https://github.com/Edsontj2/Conferencia-.git}"
@@ -77,7 +80,36 @@ TS_NAME=""
 if command -v tailscale >/dev/null && tailscale status >/dev/null 2>&1; then
   TS_NAME="$(tailscale status --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const n=(JSON.parse(s).Self||{}).DNSName||"";console.log(n.replace(/\.$/,""))})')"
 fi
-if [ -n "$TS_NAME" ]; then BIND=127.0.0.1; SECURE=true; else BIND=0.0.0.0; SECURE=; fi
+
+# Forma de acesso (fica guardada em $ENVFILE para as próximas atualizações)
+[ -f "$ENVFILE" ] && SAVED_ACESSO="$(sed -n 's/^ESCALABUS_ACESSO=//p' "$ENVFILE")" && SAVED_DOMINIO="$(sed -n 's/^ESCALABUS_DOMINIO=//p' "$ENVFILE")"
+case "${PUBLICO:-}" in s|S|sim|SIM) ACESSO="${ACESSO:-funnel}" ;; n|N|nao|NAO) ACESSO="${ACESSO:-tailscale}" ;; esac
+ACESSO="${ACESSO:-${SAVED_ACESSO:-}}"
+DOMINIO="${DOMINIO:-${SAVED_DOMINIO:-}}"
+if [ -z "$ACESSO" ]; then
+  msg "Como o EscalaBus vai ser acessado?"
+  cat <<TXT
+  1) Pela internet com o SEU domínio (Cloudflare Tunnel)  — ex.: https://escala.suaempresa.com.br
+  2) Pela internet com endereço do Tailscale (Funnel)    — ex.: https://servidor.tailXXXX.ts.net
+  3) Só em aparelhos com Tailscale
+  4) Só na rede local (http, sem instalar como app)
+TXT
+  read -r -p "Escolha [1-4]: " OPC </dev/tty
+  case "$OPC" in 1) ACESSO=cloudflare ;; 2) ACESSO=funnel ;; 3) ACESSO=tailscale ;; *) ACESSO=local ;; esac
+fi
+case "$ACESSO" in
+  cloudflare|funnel|tailscale|local) ;;
+  *) die "ACESSO inválido: $ACESSO (use cloudflare, funnel, tailscale ou local)" ;;
+esac
+if { [ "$ACESSO" = funnel ] || [ "$ACESSO" = tailscale ]; } && [ -z "$TS_NAME" ]; then
+  die "Tailscale não está ativo neste servidor. Instale e entre na sua conta (tailscale up) ou escolha outra forma de acesso."
+fi
+if [ "$ACESSO" = cloudflare ] && [ -z "$DOMINIO" ]; then
+  read -r -p "Endereço que vai usar (ex.: escala.suaempresa.com.br): " DOMINIO </dev/tty
+  DOMINIO="$(printf '%s' "$DOMINIO" | sed -E 's#^https?://##; s#/.*$##' | tr 'A-Z' 'a-z')"
+  [ -n "$DOMINIO" ] || die "Informe o endereço (domínio)."
+fi
+if [ "$ACESSO" = local ]; then BIND=0.0.0.0; SECURE=false; else BIND=127.0.0.1; SECURE=true; fi
 
 if [ ! -f "$ENVFILE" ]; then
   msg "Banco de dados"
@@ -109,6 +141,11 @@ CFG
   chown root:"$SVC_USER" "$ENVFILE"
 fi
 grep -q '^CRON_SECRET=.' "$ENVFILE" || echo "CRON_SECRET=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> "$ENVFILE"
+setenv() { if grep -q "^$1=" "$ENVFILE"; then sed -i "s|^$1=.*|$1=$2|" "$ENVFILE"; else echo "$1=$2" >> "$ENVFILE"; fi; }
+setenv HOST "$BIND"
+setenv COOKIE_SECURE "$SECURE"
+setenv ESCALABUS_ACESSO "$ACESSO"
+setenv ESCALABUS_DOMINIO "$DOMINIO"
 
 msg "Aplicando migrações do banco"
 ( set -a; . "$ENVFILE"; set +a; cd "$APP"; as_app env DATA_DIR="$DATA" DATABASE_URL="${DATABASE_URL:-}" npm run --silent migrate )
@@ -189,13 +226,67 @@ else
   systemctl disable --now escalabus-diario.timer >/dev/null 2>&1 || true
 fi
 
-if [ -n "$TS_NAME" ]; then
-  if [ -z "${PUBLICO:-}" ]; then
-    read -r -p "Abrir o EscalaBus na internet (qualquer celular, sem Tailscale)? [s/N]: " PUBLICO </dev/tty
+# Instala o cloudflared (pacote oficial publicado pela Cloudflare no GitHub)
+instalar_cloudflared() {
+  command -v cloudflared >/dev/null && return
+  local DEB RPM BASE TMP
+  case "$(uname -m)" in
+    x86_64|amd64) DEB=amd64; RPM=x86_64 ;;
+    aarch64|arm64) DEB=arm64; RPM=aarch64 ;;
+    *) die "Arquitetura $(uname -m) não suportada pelo instalador do cloudflared." ;;
+  esac
+  BASE=https://github.com/cloudflare/cloudflared/releases/latest/download
+  TMP="$(mktemp -d)"
+  if command -v apt-get >/dev/null; then
+    curl -fsSL -o "$TMP/cloudflared.deb" "$BASE/cloudflared-linux-$DEB.deb"
+    apt-get install -y -qq "$TMP/cloudflared.deb" >/dev/null
+  else
+    curl -fsSL -o "$TMP/cloudflared.rpm" "$BASE/cloudflared-linux-$RPM.rpm"
+    dnf install -y -q "$TMP/cloudflared.rpm"
   fi
-  case "${PUBLICO:-}" in s|S|sim|SIM|y|Y) PUBLICO=sim ;; *) PUBLICO=nao ;; esac
-  URL="https://$TS_NAME"
-  if [ "$PUBLICO" = sim ]; then
+  rm -rf "$TMP"
+}
+
+case "$ACESSO" in
+  cloudflare)
+    msg "Publicando em https://$DOMINIO (Cloudflare Tunnel)"
+    instalar_cloudflared
+    echo "cloudflared $(cloudflared --version 2>/dev/null | head -1)"
+    if systemctl is-enabled cloudflared >/dev/null 2>&1 && [ -z "${TROCAR_TOKEN:-}" ]; then
+      echo "Túnel já instalado neste servidor (para trocar o token: sudo TROCAR_TOKEN=1 bash instalar.sh)."
+      systemctl restart cloudflared
+    else
+      cat <<TXT
+
+No painel da Cloudflare (dash.cloudflare.com), com o domínio já adicionado à sua conta:
+  1. Zero Trust → Networks → Tunnels → Create a tunnel → "Cloudflared" → dê um nome (ex.: escalabus).
+  2. Na tela de instalação, copie o TOKEN (o texto longo depois de "cloudflared service install").
+  3. Avance para "Public Hostname" (ou "Routes" → "Published application") e preencha:
+       Subdomain/Domain: $DOMINIO
+       Service: HTTP   URL: 127.0.0.1:$PORT
+     e salve.
+TXT
+      read -r -s -p "Cole aqui o TOKEN do túnel (não aparece na tela): " CF_TOKEN </dev/tty; echo
+      CF_TOKEN="$(printf '%s' "$CF_TOKEN" | sed -E 's/.*service install +//; s/[[:space:]]//g')"
+      [ -n "$CF_TOKEN" ] || die "Token vazio."
+      cloudflared service uninstall >/dev/null 2>&1 || true
+      cloudflared service install "$CF_TOKEN" || die "Não foi possível instalar o túnel. Confira o token e rode de novo: sudo TROCAR_TOKEN=1 bash instalar.sh"
+      unset CF_TOKEN
+    fi
+    # sem acesso público pelo Tailscale (o Funnel duplicaria a porta de entrada)
+    [ -n "$TS_NAME" ] && { tailscale funnel reset >/dev/null 2>&1 || true; }
+    URL="https://$DOMINIO"
+    printf 'Conferindo %s ' "$URL"
+    OK=
+    for i in $(seq 1 24); do curl -fsS "$URL/api/health" >/dev/null 2>&1 && { OK=1; break; }; printf '.'; sleep 5; done; echo
+    if [ -n "$OK" ]; then echo "Respondendo pela internet."; else cat <<TXT
+Ainda não respondeu em $URL. Confira no painel do túnel se o "Public Hostname"
+aponta para HTTP 127.0.0.1:$PORT e se o túnel aparece como HEALTHY.
+Registros do túnel: sudo journalctl -u cloudflared -n 50
+TXT
+    fi
+    ;;
+  funnel)
     msg "Publicando na internet com HTTPS (Tailscale Funnel)"
     tailscale serve reset >/dev/null 2>&1 || true
     if ! tailscale funnel --bg "$PORT"; then
@@ -203,20 +294,25 @@ if [ -n "$TS_NAME" ]; then
 O Funnel ainda não está liberado para este servidor. No painel do Tailscale
 (login.tailscale.com/admin) ative "HTTPS Certificates" em DNS e permita o Funnel
 (o próprio comando acima mostra o link para liberar). Depois rode de novo:
-  sudo PUBLICO=sim bash instalar.sh
+  sudo ACESSO=funnel bash instalar.sh
 TXT
     fi
-  else
+    URL="https://$TS_NAME"
+    ;;
+  tailscale)
     msg "Publicando com HTTPS só na rede Tailscale"
     tailscale funnel reset >/dev/null 2>&1 || true
     if ! tailscale serve --bg "$PORT" >/dev/null 2>&1; then
       tailscale serve https / "http://127.0.0.1:$PORT" >/dev/null 2>&1 || true
     fi
-  fi
-else
-  IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  URL="http://$IP:$PORT"
-fi
+    URL="https://$TS_NAME"
+    ;;
+  local)
+    IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    URL="http://$IP:$PORT"
+    ;;
+esac
+[ "$ACESSO" != cloudflare ] && systemctl is-enabled cloudflared >/dev/null 2>&1 && echo "Aviso: o Cloudflare Tunnel continua ativo (para desligar: sudo cloudflared service uninstall)."
 
 msg "Pronto!"
 cat <<FIM
@@ -224,18 +320,16 @@ EscalaBus rodando em: $URL
 App da equipe:         $URL/func/
 
 FIM
-if [ "${PUBLICO:-}" = sim ]; then echo "Aberto na internet: funciona em qualquer celular ou computador, sem Tailscale."
-else echo "Abra esse endereço em qualquer aparelho conectado ao Tailscale."; fi
-if [ -n "$TS_NAME" ]; then cat <<FIM
-Se o endereço https não abrir, ative no painel do Tailscale (login.tailscale.com/admin/dns):
-  "MagicDNS" e "HTTPS Certificates". Depois rode de novo: sudo bash instalar.sh
-O primeiro acesso por https pode demorar alguns segundos (emissão do certificado).
+case "$ACESSO" in
+  cloudflare|funnel) echo "Aberto na internet: funciona em qualquer celular ou computador." ;;
+  tailscale) cat <<FIM
+Abra esse endereço em qualquer aparelho conectado ao Tailscale.
+Se o https não abrir, ative no painel do Tailscale (login.tailscale.com/admin/dns)
+"MagicDNS" e "HTTPS Certificates" e rode de novo: sudo bash instalar.sh
 FIM
-else cat <<FIM
-Tailscale não foi encontrado neste servidor: o acesso ficou por http, sem instalação
-como app nem modo offline. Instale o Tailscale e rode este script de novo para ter https.
-FIM
-fi
+  ;;
+  local) echo "Acesso só na rede local, por http: sem instalação como app, sem modo offline e sem alertas no celular." ;;
+esac
 cat <<FIM
 
 Comandos úteis:
