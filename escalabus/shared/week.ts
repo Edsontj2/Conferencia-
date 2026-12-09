@@ -77,7 +77,7 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
         const sobra = ctx.occ.double.has(pid) ? 'sobra/ausência' : 'ausência';
         issues.push({ code: 'ABSENT', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} tem ${sobra} registrada em ${label(e.date)} e está escalado(a).` });
       }
-      if (isValidHM(e.startTime) && isValidHM(e.endTime) && !quinzenaOn(p, e.date)
+      if (isValidHM(e.startTime) && isValidHM(e.endTime) && !quinzenaOn(p, e.date) && !ctx.occ?.double.get(pid)?.has(e.date)
         && !fitsAvailability(e.date, e.startTime, e.endTime, p.availStart, p.availEnd)) {
         issues.push({ code: 'OUTSIDE_SHIFT', severity: 'warning', entryId: e.id, role, message: `${p.name} (${p.shiftName}) fora do turno: ${label(e.date)} ${e.startTime}–${e.endTime}${e.pinned ? ' — fixado a pedido' : ''}.` });
       }
@@ -268,7 +268,7 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
     if (isValidHM(e.startTime) && isValidHM(e.endTime)) {
       const iv = absInterval(e.date, e.startTime, e.endTime);
       if (today.some((x) => overlaps(x, iv))) return false;
-      if (strict && !ignoreShift && !quinzenaOn(p, e.date) && !fitsAvailability(e.date, e.startTime, e.endTime, p.availStart, p.availEnd)) return false;
+      if (strict && !ignoreShift && !quinzenaOn(p, e.date) && !doubles(p.id, e.date) && !fitsAvailability(e.date, e.startTime, e.endTime, p.availStart, p.availEnd)) return false;
     }
     return true;
   };
