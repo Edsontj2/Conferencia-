@@ -394,9 +394,9 @@ export function createApp(opts: AppOptions) {
     });
     res.json({ ok: true });
   });
-  /** Importação do GTFS: cria/atualiza as linhas pelo código e substitui os horários delas. */
+  /** Importação do GTFS ou de planilha: cria/atualiza as linhas pelo código e substitui os horários delas. */
   app.post('/api/lines/import', async (req, res) => {
-    const b = parse(z.object({ lines: z.array(z.object({ code: z.string().trim().min(1).max(30), description: z.string().max(200), times: timesIn })).min(1).max(200) }), req.body);
+    const b = parse(z.object({ lines: z.array(z.object({ code: z.string().trim().min(1).max(30), description: z.string().max(200), times: timesIn })).min(1).max(200), source: z.enum(['gtfs', 'planilha']).optional() }), req.body);
     const out = await data(req, async (q) => {
       let created = 0; let updated = 0;
       const now = nowIso();
@@ -405,7 +405,7 @@ export function createApp(opts: AppOptions) {
         let id: number;
         if (ex) { id = Number(ex.id); await q('UPDATE lines SET description = COALESCE(NULLIF(?, \'\'), description), updated_at = ? WHERE id = ?', [l.description, now, id]); updated++; }
         else { id = await one(q('INSERT INTO lines (code, description, active, created_at, updated_at) VALUES (?, ?, 1, ?, ?) RETURNING id', [l.code, l.description || null, now, now])); created++; }
-        await writeTimes(q, id, l.times, 'gtfs');
+        await writeTimes(q, id, l.times, b.source ?? 'gtfs');
       }
       return { created, updated };
     });

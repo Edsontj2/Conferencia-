@@ -5,6 +5,8 @@ import { readGtfsIndex, readGtfsTimes, type DayType, type GtfsIndex } from '../l
 import { Field } from './ui';
 import { moovitUrlCode, parseMoovitLineList, parseMoovitText, spreadTimes, type MoovitDay } from '../../shared/moovit';
 import type { Line } from '../../shared/types';
+import { parseTimesSheets, type PlanResult } from '../../shared/planilha';
+import { readCsv, readXlsx } from '../lib/xlsx';
 
 export type TimesByDay = Record<DayType, { time: string; direction: string }[]>;
 const DAY_LABEL: Record<DayType, string> = { util: 'Dias úteis', sabado: 'Sábado', domingo: 'Domingo' };
@@ -295,6 +297,77 @@ export function MoovitLinesImport({ lines, onClose, onDone }: { lines: Line[]; o
           </tbody>
         </table></div>
       </>)}
+      {err && <div className="alert alert-err">{err}</div>}
+    </Modal>
+  );
+}
+
+/** Importa linhas e horários de uma planilha (.xlsx ou .csv) com uma partida por linha. */
+export function PlanilhaImport({ lines, onClose, onDone }: { lines: Line[]; onClose: () => void; onDone: (r: { created: number; updated: number }) => void }) {
+  const [res, setRes] = useState<PlanResult | null>(null);
+  const [file, setFile] = useState('');
+  const [skip, setSkip] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const byCode = useMemo(() => new Map(lines.map((l) => [l.code.trim().toUpperCase(), l])), [lines]);
+  const chosen = (res?.lines ?? []).filter((l) => !skip.has(l.code));
+
+  const read = async (f: File | undefined) => {
+    if (!f) return;
+    setErr(null); setRes(null); setSkip(new Set()); setFile(f.name);
+    try {
+      const sheets = /\.csv$/i.test(f.name) ? readCsv(await f.text()) : readXlsx(await f.arrayBuffer());
+      const r = parseTimesSheets(sheets);
+      if (!r) setErr('Não achei uma aba com as colunas Linha, Tipo de dia e Partida (horário).');
+      else setRes(r);
+    } catch (e) { setErr((e as Error).message || 'Não foi possível ler o arquivo.'); }
+  };
+
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try {
+      let created = 0; let updated = 0;
+      for (let i = 0; i < chosen.length; i += 100) {
+        const r = await send<{ created: number; updated: number }>('POST', '/api/lines/import', { lines: chosen.slice(i, i + 100), source: 'planilha' });
+        created += r.created; updated += r.updated;
+      }
+      onDone({ created, updated });
+    } catch (e) { setErr(e instanceof ApiError ? e.message : (e as Error).message); } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal title="Importar planilha de horários" wide onClose={onClose} footer={<>
+      <button className="btn" onClick={onClose}>Fechar</button>
+      <button className="btn btn-primary" disabled={busy || !chosen.length} onClick={() => void save()}>{busy ? 'Importando…' : `Importar ${chosen.length} linhas`}</button>
+    </>}>
+      <p className="muted small">
+        A planilha precisa de uma aba com uma partida por linha e as colunas <b>Linha</b>, <b>Tipo de dia</b> (Dias úteis, Sábado, Domingo e feriados) e <b>Partida</b>.
+        Se tiver <b>Itinerário</b> ou <b>Sentido</b>, também são lidos. Os horários das linhas importadas são substituídos pelos da planilha.
+      </p>
+      <label className="btn" style={{ alignSelf: 'flex-start' }}>
+        Escolher arquivo (.xlsx ou .csv)
+        <input type="file" hidden accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => { void read(e.target.files?.[0]); e.target.value = ''; }} />
+      </label>
+      {file && <p className="small">{file}{res && <> · aba <b>{res.sheet}</b> · {res.lines.length} linhas{res.ignored ? ` · ${res.ignored} linhas da planilha ignoradas` : ''}</>}</p>}
+      {res && (
+        <div className="table-wrap mv-list"><table className="table">
+          <thead><tr>
+            <th><input type="checkbox" aria-label="Marcar todas" checked={!skip.size} onChange={(e) => setSkip(e.target.checked ? new Set() : new Set(res.lines.map((l) => l.code)))} /></th>
+            <th>Linha</th><th>Itinerário</th><th>Úteis</th><th>Sáb</th><th>Dom</th><th>Situação</th>
+          </tr></thead>
+          <tbody>
+            {res.lines.map((l) => (
+              <tr key={l.code} className={skip.has(l.code) ? 'muted' : ''}>
+                <td><input type="checkbox" aria-label={`Importar ${l.code}`} checked={!skip.has(l.code)} onChange={() => setSkip((s) => { const n = new Set(s); if (n.has(l.code)) n.delete(l.code); else n.add(l.code); return n; })} /></td>
+                <td><b>{l.code}</b></td>
+                <td className="small">{l.description || <span className="muted">—</span>}</td>
+                <td>{l.times.util.length}</td><td>{l.times.sabado.length}</td><td>{l.times.domingo.length}</td>
+                <td className="small">{byCode.has(l.code) ? <span className="muted">atualiza</span> : <span className="badge badge-ok">nova</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      )}
       {err && <div className="alert alert-err">{err}</div>}
     </Modal>
   );
