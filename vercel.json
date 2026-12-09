@@ -103,5 +103,10 @@
   ],
   "regions": [
     "pdx1"
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "claude/*": false
+    }
+  }
 }
