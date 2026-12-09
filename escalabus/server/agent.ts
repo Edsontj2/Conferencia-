@@ -1,0 +1,250 @@
+import OpenAI from 'openai';
+import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions';
+import type { Q } from './db.js';
+import { nowIso } from './db.js';
+import { HttpError } from './schedules.js';
+import * as repo from './repo.js';
+import { listOccurrences } from './occurrences.js';
+import { applyPlan, assistantEnabled, DEFAULT_AI_MODEL, Plan, type PlanOut } from './assistant.js';
+import { nameTokens, tokenMatch } from '../shared/names.js';
+import { addDays, dayLabel, fmtDate, isValidDate, serviceMinutes, todayLocal } from '../shared/time.js';
+import { hoursByPerson, mondayOf, quinzenaOn } from '../shared/week.js';
+import { SERVICE_DAY_LABEL, type Person } from '../shared/types.js';
+
+/**
+ * Assistente em conversa (OpenAI com ferramentas): consulta os dados do sistema antes de responder
+ * (escalas, horas, faltas, linhas, quem está livre) e altera a escala da semana quando pedido.
+ * A IA nunca escreve no banco direto: as alterações passam por applyPlan, com as mesmas regras do gerador.
+ */
+
+type Row = Record<string, unknown>;
+const str = (v: unknown) => (v == null ? '' : String(v));
+const num = (v: unknown) => (v == null ? null : Number(v));
+const dia = (d: string) => `${dayLabel(d).slice(0, 3).toLowerCase()} ${fmtDate(d)}`;
+const hm = (min: number) => `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}`;
+const sameName = (a: string, b: string) => { const x = nameTokens(a).join(' '); return x !== '' && x === nameTokens(b).join(' '); };
+const MAX_ROWS = 150;
+
+/** Todas as escalas (semana, fim de semana e importadas publicadas ou não) num período, num formato só. */
+interface Work { date: string; origem: string; status: string; linha: string; carro: string; inicio: string; fim: string; motoristaId: number | null; motorista: string; cobradorId: number | null; cobrador: string }
+async function workBetween(q: Q, from: string, to: string): Promise<Work[]> {
+  const week = await q<Row>(`SELECT e.*, s.status FROM week_entries e JOIN week_schedules s ON s.id = e.schedule_id
+    WHERE s.status <> 'cancelada' AND e.date BETWEEN ? AND ? ORDER BY e.date, e.start_time`, [from, to]);
+  const wknd = await q<Row>(`SELECT e.*, s.status FROM schedule_entries e JOIN schedules s ON s.id = e.schedule_id
+    WHERE s.status <> 'cancelada' AND e.date BETWEEN ? AND ? ORDER BY e.date, e.start_time`, [from, to]);
+  const extra = await q<Row>(`SELECT r.*, s.date, s.title, s.status FROM extra_rows r JOIN extra_schedules s ON s.id = r.schedule_id
+    WHERE s.date BETWEEN ? AND ? ORDER BY s.date, r.position`, [from, to]);
+  const out: Work[] = [
+    ...week.map((r) => ({ date: str(r.date), origem: 'escala da semana', status: str(r.status), linha: str(r.line_code), carro: str(r.bus_fleet), inicio: str(r.start_time), fim: str(r.end_time),
+      motoristaId: num(r.driver_id), motorista: str(r.driver_name), cobradorId: num(r.conductor_id), cobrador: str(r.conductor_name) })),
+    ...wknd.map((r) => ({ date: str(r.date), origem: 'escala do fim de semana', status: str(r.status), linha: str(r.line_code), carro: str(r.bus_fleet), inicio: str(r.start_time), fim: str(r.end_time),
+      motoristaId: num(r.driver_id), motorista: str(r.driver_name), cobradorId: num(r.conductor_id), cobrador: str(r.conductor_name) })),
+    ...extra.map((r) => ({ date: str(r.date), origem: `escala importada "${str(r.title)}"`, status: str(r.status), linha: str(r.line), carro: str(r.bus), inicio: str(r.start_time), fim: str(r.end_time),
+      motoristaId: num(r.driver_id), motorista: str(r.driver_name), cobradorId: num(r.conductor_id), cobrador: str(r.conductor_name) })),
+  ];
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.inicio.localeCompare(b.inicio));
+}
+const roleIn = (w: Work, p: Person): 'motorista' | 'cobrador' | null =>
+  w.motoristaId === p.id || (w.motoristaId == null && sameName(w.motorista, p.name)) ? 'motorista'
+    : w.cobradorId === p.id || (w.cobradorId == null && sameName(w.cobrador, p.name)) ? 'cobrador' : null;
+
+function findPeople(people: Person[], nome: string) {
+  const typed = nameTokens(nome);
+  if (!typed.length) return [];
+  const scored = people.map((p) => {
+    const pt = nameTokens(p.name);
+    const hits = typed.filter((t) => pt.some((x) => tokenMatch(t, x))).length;
+    return { p, hits, exact: pt.join(' ') === typed.join(' ') };
+  }).filter((x) => x.hits === typed.length);
+  return scored.sort((a, b) => Number(b.exact) - Number(a.exact) || a.p.name.localeCompare(b.p.name)).map((x) => x.p);
+}
+const personInfo = (p: Person, monday: string) => ({
+  id: p.id, nome: p.name, funcao: p.role, cargo: p.cargo || undefined, turno: p.shiftName, disponivel: `${p.availStart}-${p.availEnd}`, ativo: p.active,
+  folgas_fixas: (p.daysOff ?? []).map((d) => SERVICE_DAY_LABEL[d]).join(', ') || 'nenhuma',
+  quinzena: quinzenaOn(p, monday) ? `sim${p.quinzenaUntil ? ` até ${fmtDate(p.quinzenaUntil)}` : ''}` : 'não',
+});
+
+const period = (a: { de?: string; ate?: string }, fallbackDays = 6) => {
+  const de = a.de && isValidDate(a.de) ? a.de : mondayOf(todayLocal());
+  const ate = a.ate && isValidDate(a.ate) ? a.ate : addDays(de, fallbackDays);
+  if (ate < de) throw new HttpError(400, 'Período inválido.');
+  return { de, ate: ate > addDays(de, 92) ? addDays(de, 92) : ate };
+};
+
+const obj = (properties: Record<string, unknown>, required: string[] = Object.keys(properties)) =>
+  ({ type: 'object', additionalProperties: false, properties, required });
+const S = (description: string) => ({ type: 'string', description });
+// montado na hora do uso: assistant.ts e agent.ts se importam, e Plan só existe depois de assistant.ts carregar
+const tools = (): ChatCompletionTool[] => [
+  { type: 'function', function: { name: 'buscar_pessoas', description: 'Procura pessoas no cadastro pelo nome (pode ser só o primeiro nome). Devolve id, função, turno, folgas fixas e quinzena.', parameters: obj({ nome: S('Nome ou parte do nome.') }) } },
+  { type: 'function', function: { name: 'escala_da_pessoa', description: 'Serviços de uma pessoa num período, juntando escala da semana, do fim de semana e escalas importadas. Use para "qual a escala de fulano", "a passada", "quando ele trabalhou".', parameters: obj({ pessoa_id: { type: 'integer' }, de: S('AAAA-MM-DD'), ate: S('AAAA-MM-DD') }) } },
+  { type: 'function', function: { name: 'escala_do_dia', description: 'Todos os serviços de uma data (linha, carro, horário, motorista, cobrador). Filtro opcional por linha.', parameters: obj({ data: S('AAAA-MM-DD'), linha: S('Código da linha ou vazio para todas.') }) } },
+  { type: 'function', function: { name: 'horas', description: 'Horas trabalhadas e hora extra por pessoa num período (escalas da semana e do fim de semana). pessoa_id 0 = equipe toda (as que mais trabalharam).', parameters: obj({ de: S('AAAA-MM-DD'), ate: S('AAAA-MM-DD'), pessoa_id: { type: 'integer' } }) } },
+  { type: 'function', function: { name: 'faltas_e_sobras', description: 'Ausências (faltas, atestados, férias) e sobras registradas num período. pessoa_id 0 = todas.', parameters: obj({ de: S('AAAA-MM-DD'), ate: S('AAAA-MM-DD'), pessoa_id: { type: 'integer' } }) } },
+  { type: 'function', function: { name: 'quem_esta_livre', description: 'Pessoas ativas sem serviço e sem ausência numa data (para cobrir faltas). funcao vazia = todas.', parameters: obj({ data: S('AAAA-MM-DD'), funcao: { type: 'string', enum: ['motorista', 'cobrador', ''] } }) } },
+  { type: 'function', function: { name: 'situacao_das_escalas', description: 'Quais escalas existem num período (semana e fim de semana): status, quantidade de serviços e vagas vazias.', parameters: obj({ de: S('AAAA-MM-DD'), ate: S('AAAA-MM-DD') }) } },
+  { type: 'function', function: { name: 'linhas_e_horarios', description: 'Linhas cadastradas e, se informada uma linha, os horários de partida por tipo de dia.', parameters: obj({ linha: S('Código da linha ou vazio para listar todas.') }) } },
+  {
+    type: 'function', function: {
+      name: 'alterar_escala_da_semana',
+      description: 'ALTERA dados: monta/ajusta a escala da semana (seg a sex) e registra ausências e sobras, salvando como rascunho. Use só quando a gestora pedir uma mudança. action "nenhuma" registra só ausências/sobras.',
+      parameters: { ...(Plan as unknown as Record<string, unknown>), properties: { ...(Plan.properties as unknown as Record<string, unknown>), reply: S('Resumo curto do que será feito.') } },
+    },
+  },
+];
+
+async function runTool(q: Q, user: string, name: string, args: Record<string, unknown>, st: { monday: string; people: Person[]; applied: boolean }) {
+  const pessoa = (id: unknown) => {
+    const p = st.people.find((x) => x.id === Number(id));
+    if (!p) throw new HttpError(404, `Pessoa ${String(id)} não encontrada. Use buscar_pessoas primeiro.`);
+    return p;
+  };
+  switch (name) {
+    case 'buscar_pessoas': {
+      const found = findPeople(st.people, str(args.nome)).slice(0, 12);
+      return found.length ? found.map((p) => personInfo(p, st.monday)) : { aviso: `Ninguém com "${str(args.nome)}" no cadastro.` };
+    }
+    case 'escala_da_pessoa': {
+      const p = pessoa(args.pessoa_id);
+      const { de, ate } = period(args as { de?: string; ate?: string });
+      const rows = (await workBetween(q, de, ate)).map((w) => ({ w, r: roleIn(w, p) })).filter((x) => x.r);
+      const total = rows.reduce((t, x) => t + serviceMinutes(x.w.inicio, x.w.fim), 0);
+      return {
+        pessoa: p.name, periodo: `${fmtDate(de)} a ${fmtDate(ate)}`, servicos: rows.length, horas: hm(total),
+        lista: rows.slice(0, MAX_ROWS).map(({ w, r }) => ({ dia: dia(w.date), linha: w.linha, carro: w.carro, horario: `${w.inicio}-${w.fim}`, funcao: r,
+          parceiro: r === 'motorista' ? w.cobrador || '(vaga)' : w.motorista || '(vaga)', origem: w.origem, status: w.status })),
+      };
+    }
+    case 'escala_do_dia': {
+      const d = str(args.data);
+      if (!isValidDate(d)) throw new HttpError(400, 'Data inválida.');
+      const linha = str(args.linha).trim();
+      const rows = (await workBetween(q, d, d)).filter((w) => !linha || w.linha === linha || w.linha.endsWith(linha));
+      return { dia: dia(d), servicos: rows.length, lista: rows.slice(0, MAX_ROWS).map((w) => ({ linha: w.linha, carro: w.carro, horario: `${w.inicio}-${w.fim}`, motorista: w.motorista || '(vaga)', cobrador: w.cobrador || '(vaga)', origem: w.origem })) };
+    }
+    case 'horas': {
+      const { de, ate } = period(args as { de?: string; ate?: string });
+      const settings = await repo.getSettings(q);
+      const items = (await workBetween(q, de, ate)).filter((w) => !w.origem.startsWith('escala importada')).map((w) => ({
+        date: w.date, startTime: w.inicio, endTime: w.fim, driverId: w.motoristaId, driverName: w.motorista, conductorId: w.cobradorId, conductorName: w.cobrador,
+      }));
+      const all = hoursByPerson(items, settings.dailyHours ?? 6);
+      const pid = Number(args.pessoa_id) || 0;
+      const fmt = (h: (typeof all)[number]) => ({ nome: h.name, funcao: h.role, dias: h.days, servicos: h.services, horas: hm(h.minutes), hora_extra: hm(h.overtime) });
+      if (pid) { const h = all.find((x) => x.personId === pid); return h ? fmt(h) : { aviso: `${pessoa(pid).name} não tem serviço nesse período.` }; }
+      return { periodo: `${fmtDate(de)} a ${fmtDate(ate)}`, jornada_diaria: `${settings.dailyHours ?? 6}h`, pessoas: all.length, mais_horas: [...all].sort((a, b) => b.minutes - a.minutes).slice(0, 25).map(fmt) };
+    }
+    case 'faltas_e_sobras': {
+      const { de, ate } = period(args as { de?: string; ate?: string }, 30);
+      const pid = Number(args.pessoa_id) || 0;
+      const list = (await listOccurrences(q, de, ate)).filter((o) => !pid || o.personId === pid);
+      return list.length ? list.slice(0, MAX_ROWS).map((o) => ({ pessoa: o.personName, tipo: o.kind, de: dia(o.dateFrom), ate: dia(o.dateTo), dobra: o.doubleDate ? dia(o.doubleDate) : undefined, obs: o.note || undefined }))
+        : { aviso: 'Nenhuma falta ou sobra registrada nesse período.' };
+    }
+    case 'quem_esta_livre': {
+      const d = str(args.data);
+      if (!isValidDate(d)) throw new HttpError(400, 'Data inválida.');
+      const busy = new Set<number>();
+      for (const w of await workBetween(q, d, d)) for (const p of st.people) if (roleIn(w, p)) busy.add(p.id);
+      for (const o of await listOccurrences(q, d, d)) busy.add(o.personId);
+      const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
+      const funcao = str(args.funcao);
+      const free = st.people.filter((p) => p.active && !busy.has(p.id) && !(p.daysOff ?? []).includes(wd) && (!funcao || p.role === funcao));
+      return { dia: dia(d), livres: free.length, lista: free.slice(0, MAX_ROWS).map((p) => ({ id: p.id, nome: p.name, funcao: p.role, turno: p.shiftName })) };
+    }
+    case 'situacao_das_escalas': {
+      const { de, ate } = period(args as { de?: string; ate?: string }, 13);
+      const wk = await q<Row>(`SELECT s.monday, s.status, s.updated_at, COUNT(e.uid) AS n,
+          SUM(CASE WHEN e.driver_id IS NULL THEN 1 ELSE 0 END + CASE WHEN e.conductor_id IS NULL THEN 1 ELSE 0 END) AS vagas
+        FROM week_schedules s LEFT JOIN week_entries e ON e.schedule_id = s.id
+        WHERE s.status <> 'cancelada' AND s.monday BETWEEN ? AND ? GROUP BY s.id, s.monday, s.status, s.updated_at ORDER BY s.monday`, [addDays(de, -6), ate]);
+      const we = await q<Row>(`SELECT s.saturday, s.status, s.updated_at, COUNT(e.uid) AS n,
+          SUM(CASE WHEN e.driver_id IS NULL THEN 1 ELSE 0 END + CASE WHEN e.conductor_id IS NULL THEN 1 ELSE 0 END) AS vagas
+        FROM schedules s LEFT JOIN schedule_entries e ON e.schedule_id = s.id
+        WHERE s.status <> 'cancelada' AND s.saturday BETWEEN ? AND ? GROUP BY s.id, s.saturday, s.status, s.updated_at ORDER BY s.saturday`, [addDays(de, -1), ate]);
+      return {
+        semanas: wk.map((r) => ({ semana: `${fmtDate(str(r.monday))} a ${fmtDate(addDays(str(r.monday), 4))}`, status: str(r.status), servicos: Number(r.n), vagas_vazias: Number(r.vagas ?? 0) })),
+        fins_de_semana: we.map((r) => ({ fim_de_semana: `${fmtDate(str(r.saturday))} e ${fmtDate(addDays(str(r.saturday), 1))}`, status: str(r.status), servicos: Number(r.n), vagas_vazias: Number(r.vagas ?? 0) })),
+      };
+    }
+    case 'linhas_e_horarios': {
+      const lines = await repo.listLines(q);
+      const code = str(args.linha).trim();
+      if (!code) return lines.filter((l) => l.active).map((l) => ({ linha: l.code, itinerario: l.description ?? '' }));
+      const l = lines.find((x) => x.code === code) ?? lines.find((x) => x.code.endsWith(code));
+      if (!l) return { aviso: `Linha ${code} não cadastrada.` };
+      const times = await q<Row>('SELECT day_type, time, direction FROM line_times WHERE line_id = ? ORDER BY day_type, time', [l.id]);
+      const by = (d: string) => times.filter((t) => t.day_type === d).map((t) => `${str(t.time)}${t.direction ? ` (${str(t.direction)})` : ''}`);
+      return { linha: l.code, itinerario: l.description ?? '', dias_uteis: by('util'), sabado: by('sabado'), domingo: by('domingo') };
+    }
+    case 'alterar_escala_da_semana': {
+      const plan = { reply: '', action: 'nenhuma', week: '', pins: [], absences: [], sobras: [], ...args } as PlanOut;
+      const r = await applyPlan(q, user, plan, { monday: st.monday, people: st.people });
+      if (r.applied || r.absences || plan.sobras.length) st.applied = true;
+      return { resultado: r.reply, semana: r.monday, salvo: !!r.applied, vagas_sem_gente: r.applied?.unfilled ?? 0, problemas: r.applied?.errors ?? 0 };
+    }
+    default: throw new HttpError(400, `Ferramenta desconhecida: ${name}`);
+  }
+}
+
+const SYSTEM = (monday: string, extra: string) => `Você é o assistente da escaladora de uma empresa de ônibus do DF (sistema EscalaBus). Fale português do Brasil, direto e cordial.
+Hoje é ${dia(todayLocal())}. A semana escolhida no chat é ${fmtDate(monday)} a ${fmtDate(addDays(monday, 4))} (segunda a sexta); o fim de semana dela é ${fmtDate(addDays(monday, 5))} e ${fmtDate(addDays(monday, 6))}.
+
+Como trabalhar:
+- Antes de responder sobre pessoas, escalas, horas, faltas ou linhas, CONSULTE as ferramentas. Nunca diga que não tem acesso: você tem.
+- Para uma pessoa citada pelo nome, use buscar_pessoas; se houver mais de uma, pergunte qual (mostre as opções com função e turno).
+- "Semana passada" = a semana antes da semana escolhida; "a passada" depois de falar de uma pessoa = a escala dela na semana passada. Use o contexto da conversa.
+- Sem período informado, use a semana escolhida (segunda a domingo). Se não achar nada, procure também a semana anterior e diga o que encontrou.
+- Só altere a escala (alterar_escala_da_semana) quando a gestora pedir uma mudança. Ausências e sobras pedidas devem ser registradas com essa ferramenta.
+- Regras da montagem: fixação = pessoa X na linha/horário Y nos dias Z (vale fora do turno dela); linhas podem vir só pelo final (".6"); 6 da manhã = 06:00.
+- Respostas curtas, em texto simples (sem markdown, sem tabelas). Para listas use uma linha por item começando com "- ". Datas como "seg 07/12". Não invente dados.
+${extra}`;
+
+/** Conversa com o assistente: histórico recente do usuário + ferramentas, até a resposta final. */
+export async function chatAssistant(q: Q, user: string, input: { monday: string; message: string }, deps: { client?: Pick<OpenAI, 'chat'> } = {}) {
+  if (!assistantEnabled() && !deps.client) throw new HttpError(400, 'Assistente não configurado: falta a chave OPENAI_API_KEY no servidor.');
+  const settings = await repo.getSettings(q);
+  const people = await repo.listPeople(q);
+  const st = { monday: input.monday, people, applied: false };
+  const since = new Date(Date.now() - 12 * 3600_000).toISOString();
+  const past = (await q<Row>('SELECT prompt, reply FROM assistant_log WHERE username = ? AND at >= ? ORDER BY id DESC LIMIT 8', [user, since])).reverse();
+  const messages: ChatCompletionMessageParam[] = [
+    { role: 'system', content: SYSTEM(input.monday, settings.aiRules ? `\nInstruções permanentes da empresa:\n${settings.aiRules}` : '') },
+    ...past.flatMap((r) => [{ role: 'user' as const, content: str(r.prompt) }, { role: 'assistant' as const, content: str(r.reply) }]),
+    { role: 'user', content: input.message },
+  ];
+  const TOOLS = tools();
+  const client = deps.client ?? new OpenAI({ timeout: 45_000, maxRetries: 0 });
+  const deadline = Date.now() + (process.env.VERCEL ? 50_000 : 110_000);
+  let reply = '';
+  try {
+    for (let round = 0; round < 8; round++) {
+      const last = round === 7 || Date.now() > deadline - 8_000;
+      const r = await client.chat.completions.create({ model: settings.aiModel || DEFAULT_AI_MODEL, messages, tools: TOOLS, tool_choice: last ? 'none' : 'auto' });
+      const msg = r.choices[0]?.message;
+      if (!msg) break;
+      if (msg.refusal) { reply = msg.refusal; break; }
+      const calls = msg.tool_calls ?? [];
+      if (!calls.length) { reply = (msg.content ?? '').trim(); break; }
+      messages.push({ role: 'assistant', content: msg.content ?? null, tool_calls: calls });
+      for (const c of calls) {
+        if (c.type !== 'function') continue;
+        let out: unknown;
+        try { out = await runTool(q, user, c.function.name, JSON.parse(c.function.arguments || '{}') as Record<string, unknown>, st); }
+        catch (e) { out = { erro: e instanceof Error ? e.message : String(e) }; }
+        messages.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify(out).slice(0, 60_000) });
+      }
+    }
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    if (e instanceof OpenAI.AuthenticationError) throw new HttpError(502, 'Chave OPENAI_API_KEY inválida.');
+    if (e instanceof OpenAI.RateLimitError) throw new HttpError(503, 'Limite da OpenAI atingido (créditos ou muitas chamadas). Tente mais tarde.');
+    if (e instanceof OpenAI.NotFoundError) throw new HttpError(502, `Modelo "${settings.aiModel}" não disponível na sua conta OpenAI. Troque em Configurações.`);
+    if (e instanceof OpenAI.APIConnectionTimeoutError) throw new HttpError(504, 'O assistente demorou demais. Tente de novo ou faça um pedido mais curto.');
+    if (e instanceof OpenAI.APIError) throw new HttpError(502, `Falha no assistente (${e.status ?? 'rede'}).`);
+    throw e;
+  }
+  if (!reply) reply = 'Não consegui concluir. Pode repetir o pedido de outro jeito?';
+  await q('INSERT INTO assistant_log (at, username, monday, prompt, reply, ok) VALUES (?, ?, ?, ?, ?, 1)', [nowIso(), user, input.monday, input.message, reply]);
+  return { reply, monday: input.monday, applied: st.applied ? { ok: true } : null };
+}

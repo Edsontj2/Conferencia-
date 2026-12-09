@@ -12,6 +12,7 @@ import { mondayOf, validateWeek, weekDates, quinzenaOn } from '../shared/week.js
 import { addOccurrence } from './occurrences.js';
 import { SERVICE_DAY_LABEL, type Person, type WeekPin } from '../shared/types.js';
 import { sendPendingPush } from './push.js';
+import { chatAssistant } from './agent.js';
 
 /**
  * Assistente de escalas (OpenAI). Recebe pedidos em português ("monte a escala desta semana;
@@ -23,7 +24,7 @@ export const DEFAULT_AI_MODEL = 'gpt-5.4-mini';
 
 const DAYS = ['seg', 'ter', 'qua', 'qui', 'sex'] as const;
 const DAYS7 = [...DAYS, 'sab', 'dom'] as const;
-const Plan = {
+export const Plan = {
   type: 'object', additionalProperties: false,
   required: ['reply', 'action', 'week', 'pins', 'absences', 'sobras'],
   properties: {
@@ -62,7 +63,7 @@ const Plan = {
   },
 } as const;
 
-interface PlanOut {
+export interface PlanOut {
   reply: string; action: 'gerar' | 'ajustar' | 'nenhuma'; week: string;
   pins: { person: string; role: string; days: string[]; line: string; start: string; end: string; serviceId: number }[];
   absences: { person: string; days: string[] }[];
@@ -121,7 +122,20 @@ export async function runAssistant(q: Q, user: string, input: { monday: string; 
     throw e;
   }
 
-  const monday = plan.week && isValidDate(plan.week) ? mondayOf(plan.week) : input.monday;
+  const out = await applyPlan(q, user, plan, { monday: input.monday, people: ctx.people, source: input.source });
+  await q('INSERT INTO assistant_log (at, username, monday, prompt, reply, ok) VALUES (?, ?, ?, ?, ?, 1)', [nowIso(), user, out.monday, input.message, out.reply]);
+  return out;
+}
+
+/**
+ * Aplica um plano (fixações, ausências, sobras e montar/ajustar a semana) com as regras do sistema.
+ * Usado pelo pedido único (escala automática) e pela ferramenta do assistente em conversa.
+ */
+export async function applyPlan(q: Q, user: string, plan: PlanOut, opts: { monday: string; people?: Person[]; source?: string }) {
+  const people = opts.people ?? (await repo.listPeople(q)).filter((p) => p.active);
+  const ctx = { people };
+  const input = { source: opts.source };
+  const monday = plan.week && isValidDate(plan.week) ? mondayOf(plan.week) : opts.monday;
   const dates = weekDates(monday);
   const daysToDates = (ds: string[]) => (ds.length ? ds.map((d) => dates[DAYS.indexOf(d as (typeof DAYS)[number])]).filter(Boolean) : dates);
   const notes: string[] = [];
@@ -174,7 +188,6 @@ export async function runAssistant(q: Q, user: string, input: { monday: string; 
   const reply = [plan.reply, ...notes, ...(applied?.pinProblems ?? []),
     applied ? `Escala ${plan.action === 'ajustar' ? 'ajustada' : 'montada'} e salva como rascunho${applied.unfilled ? ` — ${applied.unfilled} vaga(s) ficaram sem gente disponível` : ''}${applied.errors ? ` — ${applied.errors} problema(s) para revisar` : ''}.` : '',
   ].filter(Boolean).join('\n');
-  await q('INSERT INTO assistant_log (at, username, monday, prompt, reply, ok) VALUES (?, ?, ?, ?, ?, 1)', [nowIso(), user, monday, input.message, reply]);
   return { reply, monday, action: plan.action, applied, pins: pins.length, absences };
 }
 
@@ -200,7 +213,7 @@ export function registerAssistantRoutes(app: Express, db: Database, modeOf: (req
   });
   app.post('/api/assistant', async (req, res) => {
     const b = parse(z.object({ monday: z.string().refine((d) => isValidDate(d) && weekdayOf(d) === 1), message: z.string().trim().min(3).max(4000) }), req.body);
-    res.json(await db.tx(modeOf(req), (q) => runAssistant(q, userOf(req), b)));
+    res.json(await db.tx(modeOf(req), (q) => chatAssistant(q, userOf(req), b)));
   });
 }
 

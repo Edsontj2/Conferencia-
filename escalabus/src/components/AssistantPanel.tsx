@@ -9,10 +9,11 @@ import { mondayOf } from '../../shared/week';
 interface LogItem { at: string; username: string; monday: string | null; prompt: string; reply: string }
 interface Msg { id: string; who: 'eu' | 'ia'; text: string; monday: string | null; at: string; user?: string }
 const EXAMPLES = [
+  'Qual a escala do Edson nesta semana?',
+  'Quem está livre na sexta para cobrir uma falta?',
+  'Quem fez mais hora extra este mês?',
   'Monte a escala desta semana.',
-  'O João Benedito entra às 6 da manhã no .6 a semana toda.',
   'A Kamila Texeira está de atestado na quarta e na quinta.',
-  'Troque o motorista da linha 0.783 das 05:00 na sexta pelo Renan Alves.',
 ];
 const toMsgs = (log: LogItem[]): Msg[] => [...log].reverse().flatMap((x, i) => [
   { id: `q${i}`, who: 'eu' as const, text: x.prompt, monday: x.monday, at: x.at, user: x.username },
@@ -111,7 +112,7 @@ export function AssistantChat() {
             )}
             {msgs.length === 0 && enabled !== false && (
               <div className="ai-hello">
-                <p>Olá! Escreva como falaria com a escaladora. Eu monto ou ajusto a escala da semana escolhida acima e salvo como <b>rascunho</b> para você revisar.</p>
+                <p>Olá! Pergunte sobre escalas, horas, faltas e linhas, ou peça mudanças na escala da semana escolhida acima. O que eu alterar fica salvo como <b>rascunho</b> para você revisar.</p>
                 <div className="ai-examples">{EXAMPLES.map((x) => <button key={x} className="chip" onClick={() => void ask(x)} disabled={busy || !online}>{x}</button>)}</div>
               </div>
             )}
