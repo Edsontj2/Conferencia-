@@ -212,7 +212,7 @@ export function registerAssistantRoutes(app: Express, db: Database, modeOf: (req
     res.json({ enabled: assistantEnabled(), log });
   });
   app.post('/api/assistant', async (req, res) => {
-    const b = parse(z.object({ monday: z.string().refine((d) => isValidDate(d) && weekdayOf(d) === 1), message: z.string().trim().min(3).max(4000) }), req.body);
+    const b = parse(z.object({ monday: z.string().refine((d) => isValidDate(d) && weekdayOf(d) === 1).optional(), message: z.string().trim().min(3).max(4000) }), req.body);
     res.json(await db.tx(modeOf(req), (q) => chatAssistant(q, userOf(req), b)));
   });
 }

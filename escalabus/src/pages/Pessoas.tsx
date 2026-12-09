@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
 import { ApiError, send } from '../api';
 import { useApp } from '../state';
 import { Icon } from '../components/Icons';
@@ -17,7 +18,9 @@ const daysOffText = (d?: number[]) => (d?.length ? [...d].sort().map((x) => DOW[
 
 export function PessoasPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
-  const [q, setQ] = useState('');
+  const [params] = useSearchParams();
+  const [q, setQ] = useState(() => params.get('q') ?? '');
+  useEffect(() => { const v = params.get('q'); if (v != null) setQ(v); }, [params]);
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('ativos');
   const [edit, setEdit] = useState<Form | null>(null);

@@ -114,6 +114,25 @@ export function EscalaPage() {
     setParams({ sabado: saturday }, { replace: true });
   }, [saturday, load, setParams]);
 
+  // outro fim de semana pedido pela URL (ex.: o assistente abriu esta tela)
+  const urlSat = params.get('sabado');
+  useEffect(() => {
+    if (urlSat && isSaturday(urlSat) && urlSat !== saturday) setSaturday(urlSat);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlSat]);
+
+  // o assistente salvou este fim de semana: recarrega (pergunta se houver alterações não salvas)
+  useEffect(() => {
+    const h = (e: Event) => {
+      if ((e as CustomEvent<{ saturday: string }>).detail?.saturday !== saturday) return;
+      if ((working?.dirty || proposal) && !confirm('O assistente alterou a escala deste fim de semana. Recarregar e descartar as suas alterações não salvas?')) return;
+      setWorking(null); setProposal(null); setServerIssues(null); setUnlocked(false);
+      void load(saturday);
+    };
+    window.addEventListener('escalabus:weekend-changed', h);
+    return () => window.removeEventListener('escalabus:weekend-changed', h);
+  }, [saturday, working, proposal, load]);
+
   useEffect(() => {
     const h = (e: BeforeUnloadEvent) => { if (working?.dirty || proposal) e.preventDefault(); };
     window.addEventListener('beforeunload', h);
