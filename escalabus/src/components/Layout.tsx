@@ -1,11 +1,12 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useApp } from '../state';
 import { InstallButton } from './InstallButton';
 import { Icon } from './Icons';
 import { Logo } from './Logo';
 import { NotificationBell } from './Notifications';
 import { AssistantChat } from './AssistantPanel';
+import { GlobalSearch, type SearchPage } from './GlobalSearch';
 import { fmtDateTime } from './ui';
 import { blankPerson, PersonForm } from '../pages/Pessoas';
 import { BusForm, LineForm } from '../pages/Linhas';
@@ -28,6 +29,7 @@ const NAV: NavItem[] = [
   { to: '/configuracoes', label: 'Configurações', icon: Icon.settings, group: 'Sistema' },
 ];
 const GROUPS = ['Escalas', 'Cadastros', 'Sistema'];
+const SEARCH_PAGES: SearchPage[] = [...NAV, { to: '/manual/index.html', label: 'Manual', icon: Icon.book, external: true }];
 
 const TABS: NavItem[] = [
   { to: '/', label: 'Início', icon: Icon.home, end: true },
@@ -54,7 +56,6 @@ const todayText = () => new Date().toLocaleDateString('pt-BR', { weekday: 'long'
 export function Layout() {
   const { me, online, logout, catalogSavedAt, reloadCatalog } = useApp();
   const [open, setOpen] = useState(false);
-  const [q, setQ] = useState('');
   const [add, setAdd] = useState(false);
   const [more, setMore] = useState(false);
   const [form, setForm] = useState<AddKind | null>(null);
@@ -63,16 +64,9 @@ export function Layout() {
   const [auto, setAuto] = useState(() => { try { return localStorage.getItem(SB_AUTO) === '1'; } catch { return false; } });
   const toggleAuto = () => setAuto((v) => { try { localStorage.setItem(SB_AUTO, v ? '0' : '1'); } catch { /* sem armazenamento */ } return !v; });
   const loc = useLocation();
-  const nav = useNavigate();
   useEffect(() => { setOpen(false); setAdd(false); setMore(false); }, [loc.pathname, loc.search]);
   const initials = (me?.username ?? '?').slice(0, 2).toUpperCase();
   const name = me?.username ? me.username.charAt(0).toUpperCase() + me.username.slice(1) : '';
-  const go = (e: FormEvent) => {
-    e.preventDefault();
-    const t = q.trim().toLowerCase();
-    const hit = t && NAV.find((n) => n.label.toLowerCase().includes(t));
-    if (hit) { nav(hit.to); setQ(''); }
-  };
 
   return (
     <div className={`app ${auto ? 'sb-auto' : ''}`}>
@@ -119,11 +113,7 @@ export function Layout() {
             <span className="tb-day">{todayText()}</span>
             <h2>{greeting()}, {name}! <span aria-hidden="true">👋</span></h2>
           </div>
-          <form className="tb-search" onSubmit={go} role="search">
-            <Icon.search />
-            <input list="tb-pages" placeholder="Ir para… (ex.: pessoas, semana)" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Ir para a página" />
-            <datalist id="tb-pages">{NAV.map((n) => <option key={n.to} value={n.label} />)}</datalist>
-          </form>
+          <GlobalSearch pages={SEARCH_PAGES} />
           <div className="tb-actions">
             <button className="tb-round tb-add" onClick={() => setAdd(true)} title="Cadastrar" aria-label="Cadastrar"><Icon.plus /></button>
             <NotificationBell className="tb-round" />

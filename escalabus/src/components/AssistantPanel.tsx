@@ -49,7 +49,13 @@ export function AssistantChat() {
 
   useEffect(() => {
     if (!open) return;
-    get<{ enabled: boolean; log: LogItem[] }>('/api/assistant').then((r) => { setEnabled(r.enabled); setMsgs(toMsgs(r.log)); }).catch((e) => setErr((e as Error).message));
+    get<{ enabled: boolean; log: LogItem[] }>('/api/assistant').then((r) => {
+      setEnabled(r.enabled);
+      // junta o histórico com o que já foi enviado nesta abertura (ex.: pergunta vinda da busca), sem repetir
+      const hist = toMsgs(r.log);
+      const seen = new Set(hist.map((m) => `${m.who}|${m.text}`));
+      setMsgs((cur) => [...hist, ...cur.filter((m) => /^[ur]/.test(m.id) && !seen.has(`${m.who}|${m.text}`))]);
+    }).catch((e) => setErr((e as Error).message));
     const t = window.setTimeout(() => box.current?.focus(), 50);
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('keydown', k);
@@ -80,6 +86,15 @@ export function AssistantChat() {
       setText(msg);
     } finally { setBusy(false); if (!phone()) box.current?.focus(); }
   };
+
+  // pergunta vinda da busca do topo: abre o chat e já envia
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  useEffect(() => {
+    const h = (e: Event) => { const t = (e as CustomEvent<{ text: string }>).detail?.text; setOpen(true); if (t) void askRef.current(t); };
+    window.addEventListener('escalabus:assistant-ask', h);
+    return () => window.removeEventListener('escalabus:assistant-ask', h);
+  }, []);
 
   return (
     <>
