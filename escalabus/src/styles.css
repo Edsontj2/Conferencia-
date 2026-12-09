@@ -867,3 +867,13 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .modal, .add-sheet, .nt-panel { background: linear-gradient(160deg, rgba(255, 255, 255, .8) 0%, rgba(255, 255, 255, .62) 45%, rgba(238, 242, 255, .68) 100%); }
 .modal-backdrop, .sheet-backdrop { backdrop-filter: blur(10px) saturate(130%); -webkit-backdrop-filter: blur(10px) saturate(130%); }
 @media (max-width: 960px) { .modal { max-height: min(80dvh, calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2rem)); } }
+/* o painel de notificações flutua (o vidro acima não pode colocá-lo no fluxo da página) */
+.nt-panel { position: absolute; }
+@media (max-width: 960px) { .nt-panel { position: fixed; } }
+/* painel de notificações: vidro mais denso para o conteúdo de trás não atrapalhar a leitura */
+.nt-panel {
+  background: linear-gradient(160deg, rgba(255,255,255,.97), rgba(244,246,255,.95));
+  backdrop-filter: blur(36px) saturate(190%);
+  -webkit-backdrop-filter: blur(36px) saturate(190%);
+  z-index: 60;
+}
