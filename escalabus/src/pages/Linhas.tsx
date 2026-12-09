@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import { get, send } from '../api';
 import { MoovitImport, MoovitLinesImport, PlanilhaImport, TimesEditor, type TimesByDay } from '../components/LineTimes';
@@ -9,7 +10,9 @@ import type { Bus, Line } from '../../shared/types';
 
 export function LinhasPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
-  const [q, setQ] = useState('');
+  const [params] = useSearchParams();
+  const [q, setQ] = useState(() => params.get('q') ?? '');
+  useEffect(() => { const v = params.get('q'); if (v != null) setQ(v); }, [params]);
   const [edit, setEdit] = useState<Partial<Line> | null>(null);
   const [times, setTimes] = useState<Record<number, TimesByDay & { source: string }>>({});
   const [moovit, setMoovit] = useState<string | null>(null);
@@ -73,7 +76,9 @@ export function LinhasPage() {
 
 export function OnibusPage() {
   const { catalog, reloadCatalog, toast, online } = useApp();
-  const [q, setQ] = useState('');
+  const [params] = useSearchParams();
+  const [q, setQ] = useState(() => params.get('q') ?? '');
+  useEffect(() => { const v = params.get('q'); if (v != null) setQ(v); }, [params]);
   const [edit, setEdit] = useState<Partial<Bus> | null>(null);
   const list = useMemo(() => (catalog?.buses ?? []).filter((b) => {
     const t = q.trim().toLowerCase();

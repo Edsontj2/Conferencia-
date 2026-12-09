@@ -1020,3 +1020,7 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
   .sb-auto .nv:not(:hover):not(:has(:focus-visible)) .nv-me { background: none; border-color: transparent; }
   .sb-auto .nv:not(:hover):not(:has(:focus-visible)) .nv-foot .btn { height: 0; min-height: 0; padding: 0; margin: 0; border: 0; overflow: hidden; opacity: 0; }
 }
+.ai-sub { font-size: .74rem; opacity: .85; }
+.ai-open { margin-top: .5rem; display: inline-flex; align-items: center; gap: .35rem; border: 0; border-radius: 10px; padding: .4rem .7rem; background: rgba(99, 102, 241, .12); color: #4338ca; font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.ai-open svg { width: 15px; height: 15px; }
+.ai-open:hover { background: rgba(99, 102, 241, .2); }

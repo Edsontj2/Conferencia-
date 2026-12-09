@@ -2,12 +2,12 @@ import OpenAI from 'openai';
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions';
 import type { Q } from './db.js';
 import { nowIso } from './db.js';
-import { HttpError } from './schedules.js';
+import { createSchedule, generate as generateWeekend, HttpError, updateSchedule } from './schedules.js';
 import * as repo from './repo.js';
 import { listOccurrences } from './occurrences.js';
 import { applyPlan, assistantEnabled, DEFAULT_AI_MODEL, Plan, type PlanOut } from './assistant.js';
 import { nameTokens, tokenMatch } from '../shared/names.js';
-import { addDays, dayLabel, fmtDate, isValidDate, serviceMinutes, todayLocal } from '../shared/time.js';
+import { addDays, dayLabel, fmtDate, isValidDate, serviceMinutes, todayLocal, weekendSaturdayOf } from '../shared/time.js';
 import { hoursByPerson, mondayOf, quinzenaOn } from '../shared/week.js';
 import { SERVICE_DAY_LABEL, type Person } from '../shared/types.js';
 
@@ -87,13 +87,40 @@ const tools = (): ChatCompletionTool[] => [
   {
     type: 'function', function: {
       name: 'alterar_escala_da_semana',
-      description: 'ALTERA dados: monta/ajusta a escala da semana (seg a sex) e registra ausências e sobras, salvando como rascunho. Use só quando a gestora pedir uma mudança. action "nenhuma" registra só ausências/sobras.',
-      parameters: { ...(Plan as unknown as Record<string, unknown>), properties: { ...(Plan.properties as unknown as Record<string, unknown>), reply: S('Resumo curto do que será feito.') } },
+      description: 'ALTERA dados: monta/ajusta a escala da semana (seg a sex) e registra ausências e sobras, salvando como rascunho. Use só quando a gestora pedir uma mudança. action "nenhuma" registra só ausências/sobras. Sempre preencha week com a segunda-feira da semana de que ela está falando (veja o calendário).',
+      parameters: { ...(Plan as unknown as Record<string, unknown>), properties: { ...(Plan.properties as unknown as Record<string, unknown>), reply: S('Resumo curto do que será feito.'), week: S('Segunda-feira (AAAA-MM-DD) da semana pedida, pelo calendário.') } },
+    },
+  },
+  {
+    type: 'function', function: {
+      name: 'gerar_fim_de_semana',
+      description: 'ALTERA dados: gera a escala de sábado e domingo com as regras (repete o fim de semana anterior, respeita folgas, faltas e sobras) e salva como rascunho. Use quando pedirem a escala do fim de semana. Não mexe em escala já confirmada.',
+      parameters: obj({ sabado: S('Sábado (AAAA-MM-DD) do fim de semana pedido, pelo calendário. Domingo também é aceito.') }),
+    },
+  },
+  {
+    type: 'function', function: {
+      name: 'abrir_tela',
+      description: 'Abre uma tela do sistema para a gestora (ex.: "abre o fim de semana", "me mostra as linhas", "vai para faltas"). Para semana e fim de semana, informe a data. Depois de gerar ou alterar escalas a tela já abre sozinha.',
+      parameters: obj({ tela: { type: 'string', enum: Object.keys(SCREENS) }, data: S('AAAA-MM-DD para semana/fim_de_semana; vazio nas outras telas.') }),
     },
   },
 ];
 
-async function runTool(q: Q, user: string, name: string, args: Record<string, unknown>, st: { monday: string; people: Person[]; applied: boolean }) {
+interface Open { to: string; label: string }
+interface State { monday: string; people: Person[]; applied: boolean; weeks: Set<string>; weekends: Set<string>; open?: Open }
+
+/** Telas do painel que o assistente pode abrir. */
+const SCREENS: Record<string, { path: string; label: string }> = {
+  inicio: { path: '/', label: 'Início' }, semana: { path: '/semana', label: 'Escala da semana' }, fim_de_semana: { path: '/escala', label: 'Fim de semana' },
+  faltas_e_sobras: { path: '/ocorrencias', label: 'Faltas e sobras' }, escalas_importadas: { path: '/importadas', label: 'Escalas importadas' },
+  pessoas: { path: '/pessoas', label: 'Pessoas' }, linhas: { path: '/linhas', label: 'Linhas' }, onibus: { path: '/onibus', label: 'Ônibus' },
+  servicos: { path: '/servicos', label: 'Serviços' }, relatorios: { path: '/relatorio', label: 'Relatórios' }, historico: { path: '/historico', label: 'Histórico' },
+  configuracoes: { path: '/configuracoes', label: 'Configurações' },
+};
+const weekScreen = (m: string): Open => ({ to: `/semana?semana=${m}`, label: `Escala da semana ${fmtDate(m).slice(0, 5)} a ${fmtDate(addDays(m, 4)).slice(0, 5)}` });
+const weekendScreen = (sat: string): Open => ({ to: `/escala?sabado=${sat}`, label: `Fim de semana ${fmtDate(sat).slice(0, 5)} e ${fmtDate(addDays(sat, 1)).slice(0, 5)}` });
+async function runTool(q: Q, user: string, name: string, args: Record<string, unknown>, st: State) {
   const pessoa = (id: unknown) => {
     const p = st.people.find((x) => x.id === Number(id));
     if (!p) throw new HttpError(404, `Pessoa ${String(id)} não encontrada. Use buscar_pessoas primeiro.`);
@@ -181,35 +208,80 @@ async function runTool(q: Q, user: string, name: string, args: Record<string, un
       const plan = { reply: '', action: 'nenhuma', week: '', pins: [], absences: [], sobras: [], ...args } as PlanOut;
       const r = await applyPlan(q, user, plan, { monday: st.monday, people: st.people });
       if (r.applied || r.absences || plan.sobras.length) st.applied = true;
-      return { resultado: r.reply, semana: r.monday, salvo: !!r.applied, vagas_sem_gente: r.applied?.unfilled ?? 0, problemas: r.applied?.errors ?? 0 };
+      if (r.applied) { st.weeks.add(r.monday); st.open = weekScreen(r.monday); }
+      else if (r.absences || plan.sobras.length) st.open ??= { to: '/ocorrencias', label: 'Faltas e sobras' };
+      return { resultado: r.reply, semana: `${fmtDate(r.monday)} a ${fmtDate(addDays(r.monday, 4))}`, salvo: !!r.applied, vagas_sem_gente: r.applied?.unfilled ?? 0, problemas: r.applied?.errors ?? 0 };
+    }
+    case 'gerar_fim_de_semana': {
+      const sat = weekendSaturdayOf(str(args.sabado));
+      if (!sat) throw new HttpError(400, `${str(args.sabado)} não é sábado nem domingo.`);
+      const label = `${fmtDate(sat)} e ${fmtDate(addDays(sat, 1))}`;
+      const g = await generateWeekend(q, sat);
+      if (g.existing?.status === 'confirmada') return { aviso: `A escala do fim de semana ${label} já está confirmada. Para mudar, abra "Fim de semana" e use "Editar escala confirmada".` };
+      if (!g.entries.length) return { aviso: 'Não há serviços de sábado/domingo cadastrados (tela Serviços).' };
+      const saved = g.existing
+        ? await updateSchedule(q, user, g.existing.id, { entries: g.entries, version: g.existing.version, action: 'gerada pelo assistente' })
+        : await createSchedule(q, user, { saturday: sat, entries: g.entries });
+      st.applied = true; st.weekends.add(sat); st.open = weekendScreen(sat);
+      return {
+        salvo: true, fim_de_semana: label, status: saved.status, servicos: saved.entries.length, vagas_sem_gente: g.unfilled.length,
+        repetiu_de: g.basedOn ? fmtDate(g.basedOn) : 'nenhum (primeira escala)', vagas: g.unfilled.slice(0, 10).map((u) => u.description),
+      };
+    }
+    case 'abrir_tela': {
+      const t = SCREENS[str(args.tela)];
+      if (!t) throw new HttpError(400, 'Tela desconhecida.');
+      const d = str(args.data);
+      if (args.tela === 'semana') st.open = weekScreen(mondayOf(isValidDate(d) ? d : todayLocal()));
+      else if (args.tela === 'fim_de_semana') {
+        const sat = isValidDate(d) ? weekendSaturdayOf(d) ?? addDays(mondayOf(d), 5) : addDays(mondayOf(todayLocal()), 5);
+        st.open = weekendScreen(sat);
+      } else st.open = { to: t.path, label: t.label };
+      return { ok: true, abrindo: st.open.label };
     }
     default: throw new HttpError(400, `Ferramenta desconhecida: ${name}`);
   }
 }
 
-const SYSTEM = (monday: string, extra: string) => `Você é o assistente da escaladora de uma empresa de ônibus do DF (sistema EscalaBus). Fale português do Brasil, direto e cordial.
-Hoje é ${dia(todayLocal())}. A semana escolhida no chat é ${fmtDate(monday)} a ${fmtDate(addDays(monday, 4))} (segunda a sexta); o fim de semana dela é ${fmtDate(addDays(monday, 5))} e ${fmtDate(addDays(monday, 6))}.
+/** Calendário das semanas próximas, para a IA converter "próxima semana", "dia 15", "sábado que vem" em datas certas. */
+function calendar(today: string) {
+  const cur = mondayOf(today);
+  const name = (k: number) => (k === -1 ? 'semana passada' : k === 0 ? 'esta semana' : k === 1 ? 'próxima semana' : k < 0 ? `${-k} semanas atrás` : `daqui a ${k} semanas`);
+  return [-2, -1, 0, 1, 2, 3, 4].map((k) => {
+    const m = addDays(cur, k * 7);
+    return `- ${name(k)}: seg ${fmtDate(m)} a sex ${fmtDate(addDays(m, 4))} (week=${m}); fim de semana sáb ${fmtDate(addDays(m, 5))} e dom ${fmtDate(addDays(m, 6))} (sabado=${addDays(m, 5)})`;
+  }).join('\n');
+}
+
+const SYSTEM = (today: string, extra: string) => `Você é o assistente da escaladora de uma empresa de ônibus do DF (sistema EscalaBus). Fale português do Brasil, direto e cordial.
+Hoje é ${dayLabel(today).toLowerCase()}, ${fmtDate(today)}.
+Calendário:
+${calendar(today)}
 
 Como trabalhar:
 - Antes de responder sobre pessoas, escalas, horas, faltas ou linhas, CONSULTE as ferramentas. Nunca diga que não tem acesso: você tem.
 - Para uma pessoa citada pelo nome, use buscar_pessoas; se houver mais de uma, pergunte qual (mostre as opções com função e turno).
-- "Semana passada" = a semana antes da semana escolhida; "a passada" depois de falar de uma pessoa = a escala dela na semana passada. Use o contexto da conversa.
-- Sem período informado, use a semana escolhida (segunda a domingo). Se não achar nada, procure também a semana anterior e diga o que encontrou.
-- Só altere a escala (alterar_escala_da_semana) quando a gestora pedir uma mudança. Ausências e sobras pedidas devem ser registradas com essa ferramenta.
+- Descubra pelo calendário a data de que ela fala ("próxima semana", "dia 15", "sexta", "sábado que vem"). Dia de segunda a sexta = escala da semana (week = segunda daquela semana); sábado ou domingo = escala do fim de semana (gerar_fim_de_semana). "A semana" sem mais nada = esta semana. Se não der para saber qual semana, pergunte antes de alterar.
+- "A passada" depois de falar de uma pessoa = a escala dela na semana passada. Use o contexto da conversa.
+- Sem período informado numa pergunta, use esta semana (segunda a domingo). Se não achar nada, procure também a semana anterior e diga o que encontrou.
+- Só altere escalas (alterar_escala_da_semana, gerar_fim_de_semana) quando a gestora pedir. Ausências e sobras pedidas são registradas com alterar_escala_da_semana.
+- Depois de alterar, diga qual semana ou fim de semana foi alterado, com as datas (a tela abre sozinha). Se ela pedir para ver/abrir uma tela, use abrir_tela.
 - Regras da montagem: fixação = pessoa X na linha/horário Y nos dias Z (vale fora do turno dela); linhas podem vir só pelo final (".6"); 6 da manhã = 06:00.
 - Respostas curtas, em texto simples (sem markdown, sem tabelas). Para listas use uma linha por item começando com "- ". Datas como "seg 07/12". Não invente dados.
 ${extra}`;
 
 /** Conversa com o assistente: histórico recente do usuário + ferramentas, até a resposta final. */
-export async function chatAssistant(q: Q, user: string, input: { monday: string; message: string }, deps: { client?: Pick<OpenAI, 'chat'> } = {}) {
+export async function chatAssistant(q: Q, user: string, input: { monday?: string; message: string }, deps: { client?: Pick<OpenAI, 'chat'> } = {}) {
   if (!assistantEnabled() && !deps.client) throw new HttpError(400, 'Assistente não configurado: falta a chave OPENAI_API_KEY no servidor.');
   const settings = await repo.getSettings(q);
   const people = await repo.listPeople(q);
-  const st = { monday: input.monday, people, applied: false };
+  const today = todayLocal();
+  const monday = input.monday ?? mondayOf(today);
+  const st: State = { monday, people, applied: false, weeks: new Set(), weekends: new Set() };
   const since = new Date(Date.now() - 12 * 3600_000).toISOString();
   const past = (await q<Row>('SELECT prompt, reply FROM assistant_log WHERE username = ? AND at >= ? ORDER BY id DESC LIMIT 8', [user, since])).reverse();
   const messages: ChatCompletionMessageParam[] = [
-    { role: 'system', content: SYSTEM(input.monday, settings.aiRules ? `\nInstruções permanentes da empresa:\n${settings.aiRules}` : '') },
+    { role: 'system', content: SYSTEM(today, settings.aiRules ? `\nInstruções permanentes da empresa:\n${settings.aiRules}` : '') },
     ...past.flatMap((r) => [{ role: 'user' as const, content: str(r.prompt) }, { role: 'assistant' as const, content: str(r.reply) }]),
     { role: 'user', content: input.message },
   ];
@@ -245,6 +317,6 @@ export async function chatAssistant(q: Q, user: string, input: { monday: string;
     throw e;
   }
   if (!reply) reply = 'Não consegui concluir. Pode repetir o pedido de outro jeito?';
-  await q('INSERT INTO assistant_log (at, username, monday, prompt, reply, ok) VALUES (?, ?, ?, ?, ?, 1)', [nowIso(), user, input.monday, input.message, reply]);
-  return { reply, monday: input.monday, applied: st.applied ? { ok: true } : null };
+  await q('INSERT INTO assistant_log (at, username, monday, prompt, reply, ok) VALUES (?, ?, ?, ?, ?, 1)', [nowIso(), user, monday, input.message, reply]);
+  return { reply, applied: st.applied ? { ok: true } : null, weeks: [...st.weeks], weekends: [...st.weekends], open: st.open ?? null };
 }

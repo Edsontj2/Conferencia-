@@ -45,17 +45,22 @@ describe('assistente em conversa (ferramentas)', () => {
   });
 
   it('consulta a pessoa e a escala dela antes de responder, e lembra da conversa', async () => {
+    // o gerador escolhe entre os motoristas: usa quem ele escalou
+    const week = (await agent.get('/api/week/2026-11-30')).body.schedule.entries;
+    const driver = { id: week[0].driverId as number, name: week[0].driverName as string };
+    const first = driver.name.split(' ')[0].toLowerCase();
     const { client, seen } = fakeClient([
-      { tools: [{ name: 'buscar_pessoas', args: { nome: 'edson' } }] },
-      { tools: [{ name: 'escala_da_pessoa', args: { pessoa_id: ids.edson, de: '2026-11-30', ate: '2026-12-06' } }] },
+      { tools: [{ name: 'buscar_pessoas', args: { nome: first } }] },
+      { tools: [{ name: 'escala_da_pessoa', args: { pessoa_id: driver.id, de: '2026-11-30', ate: '2026-12-06' } }] },
       { text: 'O Edson trabalhou na linha 0.783.' },
     ]);
     const r = await db.tx('real', (q) => chatAssistant(q, 'admin', { monday: '2026-12-07', message: 'qual a escala do edson na semana passada?' }, { client }));
     expect(r.reply).toBe('O Edson trabalhou na linha 0.783.');
     expect(r.applied).toBeNull();
     const [found, escala] = toolResults(seen[2]);
-    expect(found[0]).toMatchObject({ id: ids.edson, nome: 'Edson Teixeira', funcao: 'motorista' });
-    expect(escala.pessoa).toBe('Edson Teixeira');
+    expect(found[0]).toMatchObject({ id: driver.id, funcao: 'motorista' });
+    expect(found[0].nome.toUpperCase()).toBe(driver.name.toUpperCase());
+    expect(escala.pessoa.toUpperCase()).toBe(driver.name.toUpperCase());
     expect(escala.servicos).toBeGreaterThan(0);
     expect(escala.lista[0]).toMatchObject({ linha: '0.783', horario: '05:00-11:00', funcao: 'motorista', origem: 'escala da semana' });
 
@@ -99,8 +104,47 @@ describe('assistente em conversa (ferramentas)', () => {
     ]);
     const r = await db.tx('real', (q) => chatAssistant(q, 'admin', { monday: '2026-11-30', message: 'a kamila falta na quarta' }, { client }));
     expect(r.applied).toEqual({ ok: true });
+    expect(r.open).toEqual({ to: '/ocorrencias', label: 'Faltas e sobras' });
     const occ = (await agent.get('/api/occurrences?from=2026-11-30&to=2026-12-06')).body;
     expect(occ).toHaveLength(1);
     expect(occ[0]).toMatchObject({ personId: ids.c2, kind: 'ausencia', dateFrom: '2026-12-02' });
+  });
+
+  it('gera o fim de semana pela data, abre a tela e recarrega; sem semana informada usa a atual', async () => {
+    const l = (await agent.get('/api/catalog')).body.lines[0].id;
+    for (const weekday of [6, 0]) await post('/api/services', { weekday, lineId: l, busId: null, startTime: '06:00', endTime: '12:00', shiftName: 'Manhã', active: true }).expect(201);
+    const { client, seen } = fakeClient([
+      { tools: [{ name: 'gerar_fim_de_semana', args: { sabado: '2026-12-13' } }] },
+      { text: 'Gerei a escala do fim de semana 12/12 e 13/12.' },
+    ]);
+    const r = await db.tx('real', (q) => chatAssistant(q, 'admin', { message: 'gera a escala de sábado' }, { client }));
+    expect(r.weekends).toEqual(['2026-12-12']);
+    expect(r.open).toEqual({ to: '/escala?sabado=2026-12-12', label: 'Fim de semana 12/12 e 13/12' });
+    const [out] = toolResults(seen[1]);
+    expect(out).toMatchObject({ salvo: true, status: 'rascunho', servicos: 2, vagas_sem_gente: 0 });
+    const wk = (await agent.get('/api/weekend/2026-12-12')).body;
+    expect(wk.schedule.entries).toHaveLength(2);
+    // o calendário vai nas instruções para a IA achar as datas
+    const sys = String(seen[0][0].content);
+    expect(sys).toMatch(/esta semana: seg \d\d\/\d\d\/\d{4}/);
+    expect(sys).toMatch(/próxima semana: .*sabado=\d{4}-\d\d-\d\d/);
+
+    // gerar de novo substitui o rascunho; abrir_tela leva para outras telas
+    const again = fakeClient([{ tools: [{ name: 'gerar_fim_de_semana', args: { sabado: '2026-12-12' } }, { name: 'abrir_tela', args: { tela: 'linhas', data: '' } }] }, { text: 'ok' }]);
+    const r2 = await db.tx('real', (q) => chatAssistant(q, 'admin', { message: 'de novo e abre as linhas' }, { client: again.client }));
+    expect(toolResults(again.seen[1])[0]).toMatchObject({ salvo: true, servicos: 2 });
+    expect(r2.open).toEqual({ to: '/linhas', label: 'Linhas' });
+    expect(toolResults(again.seen[1])[1]).toMatchObject({ ok: true });
+  });
+
+  it('alterar a semana abre a escala daquela semana', async () => {
+    const { client } = fakeClient([
+      { tools: [{ name: 'alterar_escala_da_semana', args: { reply: '', action: 'gerar', week: '2026-12-07', pins: [], absences: [], sobras: [] } }] },
+      { text: 'Montei a semana de 07/12.' },
+    ]);
+    const r = await db.tx('real', (q) => chatAssistant(q, 'admin', { message: 'monta a semana que vem' }, { client }));
+    expect(r.weeks).toEqual(['2026-12-07']);
+    expect(r.open).toEqual({ to: '/semana?semana=2026-12-07', label: 'Escala da semana 07/12 a 11/12' });
+    expect((await agent.get('/api/week/2026-12-07')).body.schedule.entries.length).toBeGreaterThan(0);
   });
 });
