@@ -4,10 +4,11 @@ import { get, send } from '../api';
 import { PageHeader, IconAction } from '../components/PageHeader';
 import { Empty, Field, Modal } from '../components/ui';
 import { Icon } from '../components/Icons';
+import { PersonPicker } from '../components/PersonPicker';
 import { addDays, dayLabel, fmtDate, todayLocal } from '../../shared/time';
 import { mondayOf } from '../../shared/week';
 import { OCC_LABEL } from '../../shared/occurrences';
-import type { Occurrence, OccurrenceKind } from '../../shared/types';
+import type { Occurrence, OccurrenceKind, Person } from '../../shared/types';
 
 const dia = (d: string) => `${dayLabel(d).slice(0, 3).toLowerCase()} ${fmtDate(d)}`;
 
@@ -76,7 +77,7 @@ export function OccurrenceForm({ initialKind, onClose, onSaved }: { initialKind:
   const { catalog, online, toast } = useApp();
   const monday = mondayOf(todayLocal());
   const [kind, setKind] = useState<OccurrenceKind>(initialKind);
-  const [name, setName] = useState('');
+  const [person, setPerson] = useState<Person | null>(null);
   const [d1, setD1] = useState(addDays(monday, 6));
   const [d2, setD2] = useState(addDays(monday, 6));
   const [dbl, setDbl] = useState(addDays(monday, 5));
@@ -84,7 +85,6 @@ export function OccurrenceForm({ initialKind, onClose, onSaved }: { initialKind:
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const people = useMemo(() => (catalog?.people ?? []).filter((p) => p.active), [catalog]);
-  const person = people.find((p) => p.name === name.trim().toUpperCase());
 
   const add = async () => {
     if (!person) { setErr('Escolha a pessoa da lista.'); return; }
@@ -111,10 +111,10 @@ export function OccurrenceForm({ initialKind, onClose, onSaved }: { initialKind:
           : 'A pessoa não é escalada nesses dias. O gerador coloca outra pessoa na vaga e mantém o resto da escala igual à anterior.'}
       </p>
       <div className="form-grid">
-        <Field label="Pessoa">
-          <input list="occ-people" value={name} onChange={(e) => setName(e.target.value)} placeholder="Digite o nome" />
-          <datalist id="occ-people">{people.map((p) => <option key={p.id} value={p.name}>{p.role}</option>)}</datalist>
-        </Field>
+        <div className="field pp-field">
+          <span className="field-label">Pessoa</span>
+          <PersonPicker people={people} value={person} onChange={setPerson} />
+        </div>
         {kind === 'sobra' ? (<>
           <Field label="Dia que NÃO trabalha (folga)" hint={dia(d1)}><input type="date" value={d1} onChange={(e) => setD1(e.target.value)} /></Field>
           <Field label="Dia que DOBRA (dois serviços)" hint={dia(dbl)}><input type="date" value={dbl} onChange={(e) => setDbl(e.target.value)} /></Field>

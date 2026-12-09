@@ -877,3 +877,18 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
   -webkit-backdrop-filter: blur(36px) saturate(190%);
   z-index: 60;
 }
+/* seletor de pessoa (faltas e sobras) puxando do cadastro */
+.pp-field { grid-column: 1 / -1; }
+.pp { display: flex; flex-direction: column; gap: .5rem; }
+.pp-chips { display: flex; gap: .35rem; align-items: center; flex-wrap: wrap; }
+.pp-chips button { border: 1px solid rgba(99,102,241,.22); background: rgba(255,255,255,.6); color: #334155; border-radius: 999px; padding: .3rem .75rem; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.pp-chips button.active { background: linear-gradient(135deg, #3b82f6, #6366f1); color: #fff; border-color: transparent; }
+.pp-count { margin-left: auto; font-size: .75rem; color: #64748b; }
+.pp-list { list-style: none; margin: 0; padding: .25rem; max-height: 240px; overflow-y: auto; border-radius: 14px; background: rgba(255,255,255,.55); border: 1px solid rgba(148,163,184,.25); -webkit-overflow-scrolling: touch; }
+.pp-list li button { width: 100%; display: flex; align-items: center; gap: .6rem; padding: .45rem .5rem; border: 0; background: transparent; border-radius: 10px; text-align: left; cursor: pointer; color: inherit; font: inherit; }
+.pp-list li button:hover, .pp-list li button:focus-visible { background: rgba(99,102,241,.1); }
+.pp-empty { padding: .7rem; color: #64748b; font-size: .85rem; text-align: center; }
+.pp-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.pp-info b { font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-info span { font-size: .75rem; color: #64748b; }
+.pp-picked { display: flex; align-items: center; gap: .65rem; padding: .55rem .65rem; border-radius: 14px; background: rgba(99,102,241,.08); border: 1px solid rgba(99,102,241,.25); }
