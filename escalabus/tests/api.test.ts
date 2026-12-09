@@ -567,9 +567,12 @@ describe('repetição da escala e faltas/sobras (alternância desligada)', () =>
     const g3 = (await post('/api/schedules/generate', { saturday: '2026-12-12' }).expect(200)).body;
     expect(g3.changed).toBe(1);
     expect(g3.entries.some((e: Entry) => e.date === '2026-12-13' && e.driverId === who)).toBe(false);
-    // as outras vagas continuam iguais
-    const same = g3.entries.filter((e: Entry) => e.date === '2026-12-12').map(key).filter((k: string) => g1.entries.map(key).includes(k));
-    expect(same.length).toBeGreaterThanOrEqual(1);
+    // no sábado ele dobra: assume os dois serviços (mesmo com o dia já preenchido pela repetição)
+    expect(g3.entries.filter((e: Entry) => e.date === '2026-12-12' && e.driverId === who)).toHaveLength(2);
+    expect(g3.issues.filter((i: { severity: string }) => i.severity === 'error')).toEqual([]);
+    // os cobradores continuam iguais (só muda quem a sobra afeta)
+    const cob = (es: Entry[]) => es.filter((e) => e.date.endsWith('-12') || e.date.endsWith('-05')).filter((e) => new Date(`${e.date}T12:00:00Z`).getUTCDay() === 6).map((e) => `${e.serviceId}|${e.conductorId}`).sort();
+    expect(cob(g3.entries)).toEqual(cob(g1.entries));
     const wk = (await agent.get('/api/weekend/2026-12-12')).body;
     expect(wk.context.occurrences).toHaveLength(1);
 

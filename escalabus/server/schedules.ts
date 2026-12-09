@@ -5,7 +5,7 @@ import { buildContextMaps, candidateProblem, canConfirm, hasErrors, indexConfirm
 import { listOccurrences, occurrenceIndex } from './occurrences.js';
 import { buildSlotsFromServices, compareEntries, generateSchedule } from '../shared/generator.js';
 import { diffEntries } from '../shared/diff.js';
-import { addDays, isSaturday, sundayOf, weekdayOf } from '../shared/time.js';
+import { absInterval, addDays, isSaturday, isValidHM, overlaps, sundayOf, weekdayOf } from '../shared/time.js';
 import type { AssignRole, Entry, Issue, Schedule } from '../shared/types.js';
 
 export class HttpError extends Error {
@@ -123,7 +123,37 @@ export function copyPrevious(slots: Entry[], prev: Entry[], ctx: RuleContext): {
       kept++;
     }
   }
+  applyDoubles(slots, ctx);
   return { kept, changed };
+}
+
+/**
+ * Sobras: no dia da dobra a pessoa faz dois serviços. Usa vaga livre se houver; se a repetição já ocupou o dia,
+ * assume a vaga de quem tem mais serviços no fim de semana (no turno dela; se não houver, fora do turno).
+ * Quem sai vira vaga aberta, que o gerador preenche depois.
+ */
+export function applyDoubles(slots: Entry[], ctx: RuleContext) {
+  for (const [pid, ds] of ctx.occ?.double ?? []) {
+    const p = ctx.people.get(pid);
+    if (!p?.active) continue;
+    const role: AssignRole = p.role === 'motorista' ? 'driver' : 'conductor';
+    const idOf = (e: Entry) => (role === 'driver' ? e.driverId : e.conductorId);
+    const iv = (e: Entry) => absInterval(e.date, e.startTime, e.endTime);
+    const load = (id: number | null) => (id == null ? -1 : slots.filter((x) => x.driverId === id || x.conductorId === id).length);
+    for (const d of [...ds].sort()) {
+      if (ctx.occ?.off.get(pid)?.has(d)) continue;
+      for (let n = 0; n < 4; n++) {
+        const mine = slots.filter((e) => e.date === d && idOf(e) === pid);
+        if (mine.length >= 2) break;
+        const fits = (e: Entry) => e.date === d && idOf(e) !== pid && isValidHM(e.startTime) && isValidHM(e.endTime) && !mine.some((m) => overlaps(iv(m), iv(e)));
+        const pick = (inShift: boolean) => slots.filter((e) => fits(e) && (!inShift || !isOutsideShift(e, p)))
+          .sort((a, b) => Number(idOf(a) != null) - Number(idOf(b) != null) || load(idOf(b)) - load(idOf(a)))[0];
+        const e = pick(true) ?? pick(false);
+        if (!e) break;
+        if (role === 'driver') { e.driverId = p.id; e.driverName = p.name; } else { e.conductorId = p.id; e.conductorName = p.name; }
+      }
+    }
+  }
 }
 
 /** Sorteio: retorna uma PROPOSTA (não salva). Parte da última escala e só muda o que as regras exigem. */

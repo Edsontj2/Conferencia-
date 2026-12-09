@@ -121,14 +121,11 @@ describe('repetição da última escala, ausências e sobras', () => {
     expect(r.entries.some((e) => e.driverId === titular && e.date === addDays(NEXT, 2))).toBe(false); // folga da sobra
     const issues = validateWeek(r.entries, ctx);
     expect(issues.filter((i) => i.code === 'ABSENT')).toEqual([]);
-    // sem vaga livre na segunda o gerador não inventa serviço: o validador avisa que falta a dobra
-    const onDouble = r.entries.filter((e) => e.driverId === titular && e.date === NEXT).length;
-    if (onDouble < 2) expect(issues.some((i) => i.code === 'SOBRA')).toBe(true);
-    // dobrando manualmente num serviço que não sobrepõe, não há erro de limite
-    const other = r.entries.find((e) => e.date === NEXT && e.serviceId === 4)!;
-    const edited = r.entries.map((e) => (e === other ? { ...e, driverId: titular } : e));
-    const iss2 = validateWeek(edited, ctx);
-    expect(iss2.filter((i) => i.code === 'DAY_LIMIT' || i.code === 'SOBRA')).toEqual([]);
+    // mesmo com a segunda toda preenchida pela repetição, a pessoa dobra: assume um segundo serviço que não sobrepõe
+    const onDouble = r.entries.filter((e) => e.driverId === titular && e.date === NEXT);
+    expect(onDouble).toHaveLength(2);
+    expect(issues.filter((i) => i.code === 'DAY_LIMIT' || i.code === 'SOBRA')).toEqual([]);
+    const edited = r.entries;
     // escalar a pessoa no dia da folga da sobra é erro
     const bad = edited.map((e) => (e.date === addDays(NEXT, 2) && e.serviceId === 1 ? { ...e, driverId: titular } : e));
     expect(validateWeek(bad, ctx).some((i) => i.code === 'ABSENT' && i.severity === 'error')).toBe(true);
