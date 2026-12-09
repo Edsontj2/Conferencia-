@@ -63,3 +63,35 @@ export function spreadTimes(first: string, last: string, every: number): string[
   for (; a <= b && out.length < 300; a += every) { const m = a % 1440; out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`); }
   return out;
 }
+
+/**
+ * Lista de linhas copiada da página de índice do Moovit (ex.: "Linhas de transporte público em Brasília").
+ * Aceita "0.111 Rodoviária / Esplanada", "Linha 0.111 - ...", "110.2 | ..." e também o código numa linha
+ * e o nome na linha seguinte. Ignora horários, títulos e textos sem código.
+ */
+export interface MoovitLineItem { code: string; description: string }
+const CODE_LINE = /^(?:linha\s+)?([0-9]{1,4}(?:\.[0-9]{1,4})?[a-z]?)(?=$|[\s\-–—:|·•])\s*[-–—:|·•]?\s*(.*)$/i;
+const HAS_TIME = /\b([01]?\d|2[0-3]):[0-5]\d\b/;
+export function parseMoovitLineList(text: string): MoovitLineItem[] {
+  const out = new Map<string, string>();
+  let pending: string | null = null;
+  const put = (code: string, desc: string) => {
+    const c = code.toUpperCase();
+    const d = desc.replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!out.has(c) || (!out.get(c) && d)) out.set(c, d);
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/ /g, ' ').trim();
+    if (!line || line.length > 220 || HAS_TIME.test(line)) continue;
+    const m = CODE_LINE.exec(line);
+    if (m) {
+      if (pending) put(pending, '');
+      const rest = m[2].trim();
+      if (/[a-zà-ú]/i.test(rest)) { put(m[1], rest); pending = null; } else pending = m[1];
+      continue;
+    }
+    if (pending && /[a-zà-ú]{3}/i.test(line)) { put(pending, line); pending = null; }
+  }
+  if (pending) put(pending, '');
+  return [...out].map(([code, description]) => ({ code, description }));
+}

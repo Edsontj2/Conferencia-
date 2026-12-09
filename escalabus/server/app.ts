@@ -412,6 +412,26 @@ export function createApp(opts: AppOptions) {
     res.json(out);
   });
 
+  /** Lista de linhas colada do Moovit: cria as que faltam; nas existentes só preenche/atualiza a descrição. */
+  app.post('/api/lines/bulk', async (req, res) => {
+    const b = parse(z.object({
+      lines: z.array(z.object({ code: z.string().trim().min(1).max(30), description: z.string().trim().max(200) })).min(1).max(1000),
+      updateDescriptions: z.boolean().optional(),
+    }), req.body);
+    const out = await data(req, async (q) => {
+      let created = 0; let updated = 0;
+      const now = nowIso();
+      for (const l of b.lines) {
+        const [ex] = await q<{ id: number; description: string | null }>('SELECT id, description FROM lines WHERE code = ?', [l.code]);
+        if (!ex) { await q('INSERT INTO lines (code, description, active, created_at, updated_at) VALUES (?, ?, 1, ?, ?)', [l.code, l.description || null, now, now]); created++; continue; }
+        if (l.description && l.description !== ex.description && (b.updateDescriptions || !ex.description)) {
+          await q('UPDATE lines SET description = ?, updated_at = ? WHERE id = ?', [l.description, now, Number(ex.id)]); updated++;
+        }
+      }
+      return { created, updated };
+    });
+    res.json(out);
+  });
   app.post('/api/lines', async (req, res) => {
     const l = parse(lineIn, req.body);
     const now = nowIso();

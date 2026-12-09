@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { get, send } from '../api';
-import { MoovitImport, TimesEditor, type TimesByDay } from '../components/LineTimes';
+import { MoovitImport, MoovitLinesImport, TimesEditor, type TimesByDay } from '../components/LineTimes';
 import { useApp } from '../state';
 import { Icon } from '../components/Icons';
 import { IconAction, PageHeader } from '../components/PageHeader';
@@ -13,6 +13,7 @@ export function LinhasPage() {
   const [edit, setEdit] = useState<Partial<Line> | null>(null);
   const [times, setTimes] = useState<Record<number, TimesByDay & { source: string }>>({});
   const [moovit, setMoovit] = useState<string | null>(null);
+  const [bulk, setBulk] = useState(false);
   const [editTimes, setEditTimes] = useState<Line | null>(null);
   const loadTimes = () => get<Record<number, TimesByDay & { source: string }>>('/api/line-times').then(setTimes).catch(() => {});
   useEffect(() => { void loadTimes(); }, []);
@@ -29,7 +30,8 @@ export function LinhasPage() {
     <div>
       <PageHeader title="Linhas de Ônibus" subtitle="Códigos, itinerários e horários das linhas (importáveis do Moovit)"
         right={<>
-          <button className="btn" disabled={!online} onClick={() => setMoovit('')}>Importar do Moovit</button>
+          <button className="btn" disabled={!online} onClick={() => setBulk(true)}>Lista de linhas do Moovit</button>
+          <button className="btn" disabled={!online} onClick={() => setMoovit('')}>Horários do Moovit</button>
           <button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ code: '', description: '', active: true })}><Icon.plus /> Nova Linha</button>
         </>} />
       <div className="panel">
@@ -58,6 +60,7 @@ export function LinhasPage() {
         </table></div>
       )}
       </div>
+      {bulk && <MoovitLinesImport lines={catalog.lines} onClose={() => setBulk(false)} onDone={(r) => { setBulk(false); toast(`${r.created} linhas cadastradas, ${r.updated} atualizadas.`); void reloadCatalog(); }} />}
       {moovit != null && <MoovitImport lines={catalog.lines} times={times} initialCode={moovit} onClose={() => setMoovit(null)} onDone={() => { setMoovit(null); toast('Linha importada do Moovit.'); void reloadCatalog(); void loadTimes(); }} />}
       {editTimes && <TimesEditor lineId={editTimes.id} code={editTimes.code} initial={times[editTimes.id]} onClose={() => setEditTimes(null)} onSaved={() => { setEditTimes(null); toast('Horários salvos.'); void loadTimes(); }} />}
       {edit && <LineForm initial={edit} onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); await reloadCatalog(); }} />}
