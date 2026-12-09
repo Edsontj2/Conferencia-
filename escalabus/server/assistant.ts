@@ -157,18 +157,32 @@ export async function applyPlan(q: Q, user: string, plan: PlanOut, opts: { monda
   // ausências e sobras ficam registradas (valem para a semana e o fim de semana, e para gerar de novo)
   const date7 = (d: string) => addDays(monday, DAYS7.indexOf(d as (typeof DAYS7)[number]));
   let absences = 0;
+  const nameOf = (id: number) => ctx.people.find((p) => p.id === id)?.name ?? `#${id}`;
+  // nada duplicado: registro igual não é gravado de novo; conflito vira aviso na resposta (sem derrubar o resto do pedido)
+  const record = async (o: Parameters<typeof addOccurrence>[2]) => {
+    try { return await addOccurrence(q, user, o); } catch (e) {
+      if (e instanceof HttpError && e.status === 409) { notes.push(e.message); return null; }
+      throw e;
+    }
+  };
+  // sobras primeiro: uma ausência no mesmo dia de folga já fica coberta pela sobra
+  for (const sb of plan.sobras ?? []) {
+    const id = findPerson(sb.person);
+    if (id == null || sb.off === sb.double) continue;
+    const r = await record({ personId: id, kind: 'sobra', dateFrom: date7(sb.off), dateTo: date7(sb.off), doubleDate: date7(sb.double), note: 'pedido ao assistente' });
+    if (r) notes.push(`Sobra ${r.duplicate ? 'já estava registrada' : 'registrada'}: ${nameOf(id)} folga ${dayLabel(date7(sb.off)).toLowerCase()} e dobra ${dayLabel(date7(sb.double)).toLowerCase()}.`);
+  }
   for (const a of plan.absences) {
     const id = findPerson(a.person);
     if (id == null) continue;
     const ds = a.days.length ? a.days.map(date7) : dates;
-    for (const d of [...new Set(ds)]) await addOccurrence(q, user, { personId: id, kind: 'ausencia', dateFrom: d, dateTo: d, doubleDate: null, note: 'pedido ao assistente' });
-    absences++;
-  }
-  for (const sb of plan.sobras ?? []) {
-    const id = findPerson(sb.person);
-    if (id == null || sb.off === sb.double) continue;
-    await addOccurrence(q, user, { personId: id, kind: 'sobra', dateFrom: date7(sb.off), dateTo: date7(sb.off), doubleDate: date7(sb.double), note: 'pedido ao assistente' });
-    notes.push(`Sobra registrada: ${ctx.people.find((p) => p.id === id)?.name} folga ${dayLabel(date7(sb.off)).toLowerCase()} e dobra ${dayLabel(date7(sb.double)).toLowerCase()}.`);
+    let fresh = 0; let dup = 0;
+    for (const d of [...new Set(ds)]) {
+      const r = await record({ personId: id, kind: 'ausencia', dateFrom: d, dateTo: d, doubleDate: null, note: 'pedido ao assistente' });
+      if (r?.duplicate) dup++; else if (r) fresh++;
+    }
+    if (fresh) absences++;
+    else if (dup) notes.push(`Ausência de ${nameOf(id)} já estava registrada.`);
   }
 
   let applied: { scheduleId: number; unfilled: number; pinProblems: string[]; errors: number } | null = null;
