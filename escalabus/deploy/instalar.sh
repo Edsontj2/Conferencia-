@@ -20,7 +20,7 @@ SRC=/opt/escalabus
 APP="$SRC/escalabus"
 DATA=/var/lib/escalabus
 ENVFILE=/etc/escalabus.env
-PORT="${PORT:-3000}"
+PORT_PEDIDA="${PORT:-}"
 SVC_USER=escalabus
 
 # Executa um comando como o usuário do serviço
@@ -111,6 +111,23 @@ if [ "$ACESSO" = cloudflare ] && [ -z "$DOMINIO" ]; then
 fi
 if [ "$ACESSO" = local ]; then BIND=0.0.0.0; SECURE=false; else BIND=127.0.0.1; SECURE=true; fi
 
+# Porta do EscalaBus: a informada (PORT=...), a já usada antes ou a primeira livre a partir de 3080
+# (a 3000 é comum em outros programas, como o Grafana).
+porta_ocupada() { ss -ltnH "( sport = :$1 )" 2>/dev/null | grep -q .; }
+PORT="$PORT_PEDIDA"
+[ -z "$PORT" ] && [ -f "$ENVFILE" ] && PORT="$(sed -n 's/^PORT=//p' "$ENVFILE")"
+systemctl stop escalabus >/dev/null 2>&1 || true
+if [ -n "$PORT" ] && porta_ocupada "$PORT"; then
+  [ -n "$PORT_PEDIDA" ] && die "A porta $PORT já está em uso por outro programa neste servidor. Escolha outra: sudo PORT=3080 bash instalar.sh"
+  echo "A porta $PORT está ocupada por outro programa; escolhendo outra."
+  PORT=""
+fi
+if [ -z "$PORT" ]; then
+  for p in $(seq 3080 3099); do porta_ocupada "$p" || { PORT=$p; break; }; done
+  [ -n "$PORT" ] || die "Nenhuma porta livre entre 3080 e 3099. Rode com PORT=numero sudo bash instalar.sh"
+fi
+echo "Porta do EscalaBus: $PORT"
+
 if [ ! -f "$ENVFILE" ]; then
   msg "Banco de dados"
   cat <<TXT
@@ -143,6 +160,7 @@ fi
 grep -q '^CRON_SECRET=.' "$ENVFILE" || echo "CRON_SECRET=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" >> "$ENVFILE"
 setenv() { if grep -q "^$1=" "$ENVFILE"; then sed -i "s|^$1=.*|$1=$2|" "$ENVFILE"; else echo "$1=$2" >> "$ENVFILE"; fi; }
 setenv HOST "$BIND"
+setenv PORT "$PORT"
 setenv COOKIE_SECURE "$SECURE"
 setenv ESCALABUS_ACESSO "$ACESSO"
 setenv ESCALABUS_DOMINIO "$DOMINIO"
@@ -191,8 +209,10 @@ systemctl daemon-reload
 systemctl enable --now escalabus >/dev/null
 systemctl restart escalabus
 
-for i in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && break; sleep 1; done
-curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null || die "O serviço não respondeu. Veja: journalctl -u escalabus -n 50"
+# confere que quem responde é o EscalaBus (e não outro programa na mesma porta)
+eh_escalabus() { curl -fsS "$1/api/health" 2>/dev/null | grep -q '"app":"escalabus"'; }
+for i in $(seq 1 30); do eh_escalabus "http://127.0.0.1:$PORT" && break; sleep 1; done
+eh_escalabus "http://127.0.0.1:$PORT" || die "O EscalaBus não respondeu na porta $PORT. Veja: sudo journalctl -u escalabus -n 50"
 
 # Rotina diária (monta a escala da semana na segunda, avisos e alertas no celular).
 # Com o mesmo banco da Vercel, a rotina da Vercel já roda: não duplica aqui.
@@ -273,12 +293,10 @@ TXT
       cloudflared service install "$CF_TOKEN" || die "Não foi possível instalar o túnel. Confira o token e rode de novo: sudo TROCAR_TOKEN=1 bash instalar.sh"
       unset CF_TOKEN
     fi
-    # sem acesso público pelo Tailscale (o Funnel duplicaria a porta de entrada)
-    [ -n "$TS_NAME" ] && { tailscale funnel reset >/dev/null 2>&1 || true; }
     URL="https://$DOMINIO"
     printf 'Conferindo %s ' "$URL"
     OK=
-    for i in $(seq 1 24); do curl -fsS "$URL/api/health" >/dev/null 2>&1 && { OK=1; break; }; printf '.'; sleep 5; done; echo
+    for i in $(seq 1 24); do eh_escalabus "$URL" && { OK=1; break; }; printf '.'; sleep 5; done; echo
     if [ -n "$OK" ]; then echo "Respondendo pela internet."; else cat <<TXT
 Ainda não respondeu em $URL. Confira no painel do túnel se o "Public Hostname"
 aponta para HTTP 127.0.0.1:$PORT e se o túnel aparece como HEALTHY.
@@ -286,26 +304,38 @@ Registros do túnel: sudo journalctl -u cloudflared -n 50
 TXT
     fi
     ;;
-  funnel)
-    msg "Publicando na internet com HTTPS (Tailscale Funnel)"
-    tailscale serve reset >/dev/null 2>&1 || true
-    if ! tailscale funnel --bg "$PORT"; then
-      cat <<TXT
+  funnel|tailscale)
+    # Porta https no Tailscale: a 443 (endereço sem número) se estiver livre ou já for do EscalaBus;
+    # se outro serviço já usa a 443 (ex.: Grafana), usa a 8443. As outras configurações do Tailscale ficam como estão.
+    TS_HTTPS="${TS_HTTPS:-$(sed -n 's/^ESCALABUS_TS_HTTPS=//p' "$ENVFILE")}"
+    if [ -z "$TS_HTTPS" ]; then
+      TS_HTTPS="$(tailscale serve status --json 2>/dev/null | node -e '
+        let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
+          let j = {}; try { j = JSON.parse(s || "{}"); } catch {}
+          const web = j.Web || {}; const port = process.argv[1];
+          const k = Object.keys(web).find((x) => x.endsWith(":443"));
+          const alvos = k ? Object.values(web[k].Handlers || {}).map((h) => h.Proxy || "") : [];
+          const livre = !k || alvos.every((a) => a.endsWith(":" + port));
+          console.log(livre ? "443" : "8443");
+        });' "$PORT")"
+    fi
+    setenv ESCALABUS_TS_HTTPS "$TS_HTTPS"
+    if [ "$ACESSO" = funnel ]; then
+      msg "Publicando na internet com HTTPS (Tailscale Funnel, porta $TS_HTTPS)"
+      if ! tailscale funnel --bg --https="$TS_HTTPS" "http://127.0.0.1:$PORT"; then
+        cat <<TXT
 O Funnel ainda não está liberado para este servidor. No painel do Tailscale
 (login.tailscale.com/admin) ative "HTTPS Certificates" em DNS e permita o Funnel
 (o próprio comando acima mostra o link para liberar). Depois rode de novo:
   sudo ACESSO=funnel bash instalar.sh
 TXT
+      fi
+    else
+      msg "Publicando com HTTPS só na rede Tailscale (porta $TS_HTTPS)"
+      tailscale funnel --https="$TS_HTTPS" off >/dev/null 2>&1 || true
+      tailscale serve --bg --https="$TS_HTTPS" "http://127.0.0.1:$PORT" >/dev/null
     fi
-    URL="https://$TS_NAME"
-    ;;
-  tailscale)
-    msg "Publicando com HTTPS só na rede Tailscale"
-    tailscale funnel reset >/dev/null 2>&1 || true
-    if ! tailscale serve --bg "$PORT" >/dev/null 2>&1; then
-      tailscale serve https / "http://127.0.0.1:$PORT" >/dev/null 2>&1 || true
-    fi
-    URL="https://$TS_NAME"
+    if [ "$TS_HTTPS" = 443 ]; then URL="https://$TS_NAME"; else URL="https://$TS_NAME:$TS_HTTPS"; fi
     ;;
   local)
     IP="$(hostname -I 2>/dev/null | awk '{print $1}')"

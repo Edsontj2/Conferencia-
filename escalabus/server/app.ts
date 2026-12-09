@@ -153,7 +153,7 @@ export function createApp(opts: AppOptions) {
 
   const secure = (req: Request) => opts.secureCookies ?? req.secure;
 
-  app.get('/api/health', (_req, res) => { res.json({ ok: true, time: nowIso() }); });
+  app.get('/api/health', (_req, res) => { res.json({ ok: true, app: 'escalabus', time: nowIso() }); });
 
   /* ---------- autenticação ---------- */
   app.post('/api/auth/login', async (req, res) => {
