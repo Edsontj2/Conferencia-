@@ -95,3 +95,12 @@ export function parseMoovitLineList(text: string): MoovitLineItem[] {
   if (pending) put(pending, '');
   return [...out].map(([code, description]) => ({ code, description }));
 }
+
+/** Código da linha a partir de um link do Moovit (ex.: ...transporte_público-time-0_782-Brasilia-... → "0.782"). */
+export function moovitUrlCode(url: string): string | null {
+  let u: URL;
+  try { u = new URL(url.trim()); } catch { return null; }
+  if (!/(^|\.)moovitapp\.com$/i.test(u.hostname)) return null;
+  const m = /-(?:time|line|lines?)-([0-9a-z]+(?:_[0-9a-z]+)?)-[A-Za-z]/i.exec(decodeURIComponent(u.pathname));
+  return m && /\d/.test(m[1]) ? m[1].replace('_', '.').toUpperCase() : null;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMoovitLineList, parseMoovitText, spreadTimes } from '../shared/moovit';
+import { moovitUrlCode, parseMoovitLineList, parseMoovitText, spreadTimes } from '../shared/moovit';
 
 describe('Moovit (texto colado)', () => {
   it('lê código, descrição, faixas por dia e partidas', () => {
@@ -53,5 +53,14 @@ Taguatinga Norte - Rodoviária
       { code: '147.1', description: 'Taguatinga Norte - Rodoviária' },
       { code: '3101', description: '' },
     ]);
+  });
+});
+
+describe('moovitUrlCode', () => {
+  it('tira o código da linha do link', () => {
+    expect(moovitUrlCode('https://moovitapp.com/index/pt-br/transporte_p%C3%BAblico-time-0_782-Brasilia-1702-853015-609774-6555008-0')).toBe('0.782');
+    expect(moovitUrlCode('https://moovitapp.com/index/pt-br/transporte_p%C3%BAblico-lines-Brasilia-1702-853015')).toBeNull();
+    expect(moovitUrlCode('https://exemplo.com/x-time-0_782-Brasilia')).toBeNull();
+    expect(moovitUrlCode('não é link')).toBeNull();
   });
 });

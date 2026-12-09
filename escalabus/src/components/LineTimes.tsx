@@ -3,7 +3,7 @@ import { ApiError, send } from '../api';
 import { Modal } from './ui';
 import { readGtfsIndex, readGtfsTimes, type DayType, type GtfsIndex } from '../lib/gtfs';
 import { Field } from './ui';
-import { parseMoovitLineList, parseMoovitText, spreadTimes, type MoovitDay } from '../../shared/moovit';
+import { moovitUrlCode, parseMoovitLineList, parseMoovitText, spreadTimes, type MoovitDay } from '../../shared/moovit';
 import type { Line } from '../../shared/types';
 
 export type TimesByDay = Record<DayType, { time: string; direction: string }[]>;
@@ -122,6 +122,7 @@ export function MoovitImport({ lines, times, initialCode, onClose, onDone }: {
   const [code, setCode] = useState(initialCode ?? '');
   const [desc, setDesc] = useState('');
   const [text, setText] = useState('');
+  const [link, setLink] = useState('');
   const [fallback, setFallback] = useState<MoovitDay | ''>('');
   const [every, setEvery] = useState<Record<MoovitDay, number>>({ util: 20, sabado: 30, domingo: 40 });
   const [useRange, setUseRange] = useState<Record<MoovitDay, boolean>>({ util: false, sabado: false, domingo: false });
@@ -143,6 +144,10 @@ export function MoovitImport({ lines, times, initialCode, onClose, onDone }: {
   }, [p, useRange, every]);
   const total = final.util.length + final.sabado.length + final.domingo.length;
   const search = `https://www.google.com/search?q=${encodeURIComponent(`moovit linha ${lineCode || ''} ônibus Brasília DF`)}`;
+  const linkCode = moovitUrlCode(link);
+  // link do Moovit colado (no campo do link ou no do texto): guarda o link e já preenche o código
+  const applyLink = (v: string) => { setLink(v); const c = moovitUrlCode(v); if (c && !code.trim()) setCode(c); };
+  const onText = (v: string) => { if (moovitUrlCode(v)) { applyLink(v.trim()); setText(''); } else setText(v); };
 
   const save = async () => {
     if (!lineCode) { setErr('Informe o código da linha.'); return; }
@@ -173,7 +178,10 @@ export function MoovitImport({ lines, times, initialCode, onClose, onDone }: {
       <button className="btn btn-primary" disabled={busy || !total || !lineCode} onClick={() => void save()}>{existing ? 'Atualizar' : 'Cadastrar'} linha {lineCode} ({total} horários)</button>
     </>}>
       <ol className="gtfs-steps">
-        <li>Abra a página da linha no Moovit (site ou app). <a href={search} target="_blank" rel="noopener">Procurar a linha {lineCode} no Moovit ↗</a></li>
+        <li>Abra a página da linha no Moovit (site ou app).{' '}
+          {linkCode ? <a href={link.trim()} target="_blank" rel="noopener">Abrir a página da linha {linkCode} no Moovit ↗</a>
+            : <a href={search} target="_blank" rel="noopener">Procurar a linha {lineCode} no Moovit ↗</a>}
+        </li>
         <li>Na página da linha, selecione tudo (<b>Ctrl+A</b> ou "Selecionar tudo"), copie e cole abaixo.</li>
         <li>Confira os horários reconhecidos e toque em <b>Cadastrar</b>. Depois dá para ajustar em "Horários".</li>
       </ol>
@@ -185,8 +193,11 @@ export function MoovitImport({ lines, times, initialCode, onClose, onDone }: {
           <input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder={p.description ?? existing?.description ?? 'Ex.: Sobradinho II / Rodoviária'} maxLength={200} />
         </Field>
       </div>
+      <Field label="Link da linha no Moovit (opcional)" hint={link.trim() && !linkCode ? 'Não parece um link de linha do Moovit.' : linkCode ? `Linha ${linkCode} — abra pelo link do passo 1 e copie a página.` : 'Cole o link para preencher o código e abrir a página certa.'}>
+        <input type="url" value={link} onChange={(e) => applyLink(e.target.value)} placeholder="https://moovitapp.com/…" />
+      </Field>
       <Field label="Texto copiado do Moovit">
-        <textarea rows={8} value={text} onChange={(e) => setText(e.target.value)} placeholder="Cole aqui o conteúdo da página da linha no Moovit…" />
+        <textarea rows={8} value={text} onChange={(e) => onText(e.target.value)} placeholder="Cole aqui o conteúdo da página da linha no Moovit…" />
       </Field>
       <div className="form-grid two">
         <Field label="Horários sem dia indicado são de" hint="Use se você colou só a lista de horários de um dia.">
