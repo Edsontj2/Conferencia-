@@ -12,21 +12,22 @@ import { BusForm, LineForm } from '../pages/Linhas';
 import { blankService, ServiceForm } from '../pages/Servicos';
 import { OccurrenceForm } from '../pages/Ocorrencias';
 
-interface NavItem { to: string; label: string; icon: () => ReactNode; end?: boolean }
+interface NavItem { to: string; label: string; icon: () => ReactNode; end?: boolean; group?: string }
 const NAV: NavItem[] = [
-  { to: '/', label: 'Dashboard', icon: Icon.home, end: true },
-  { to: '/semana', label: 'Escala da semana', icon: Icon.calendar },
-  { to: '/escala', label: 'Fim de semana', icon: Icon.calendar },
-  { to: '/ocorrencias', label: 'Faltas e sobras', icon: Icon.swap },
-  { to: '/importadas', label: 'Escalas importadas', icon: Icon.upload },
-  { to: '/pessoas', label: 'Pessoas', icon: Icon.people },
-  { to: '/linhas', label: 'Linhas', icon: Icon.route },
-  { to: '/onibus', label: 'Ônibus', icon: Icon.bus },
-  { to: '/servicos', label: 'Serviços', icon: Icon.clock },
-  { to: '/relatorio', label: 'Relatórios', icon: Icon.chart },
-  { to: '/historico', label: 'Histórico', icon: Icon.history },
-  { to: '/configuracoes', label: 'Configurações', icon: Icon.settings },
+  { to: '/', label: 'Dashboard', icon: Icon.home, end: true, group: 'Escalas' },
+  { to: '/semana', label: 'Escala da semana', icon: Icon.calendar, group: 'Escalas' },
+  { to: '/escala', label: 'Fim de semana', icon: Icon.weekend, group: 'Escalas' },
+  { to: '/ocorrencias', label: 'Faltas e sobras', icon: Icon.swap, group: 'Escalas' },
+  { to: '/importadas', label: 'Escalas importadas', icon: Icon.upload, group: 'Escalas' },
+  { to: '/pessoas', label: 'Pessoas', icon: Icon.people, group: 'Cadastros' },
+  { to: '/linhas', label: 'Linhas', icon: Icon.route, group: 'Cadastros' },
+  { to: '/onibus', label: 'Ônibus', icon: Icon.bus, group: 'Cadastros' },
+  { to: '/servicos', label: 'Serviços', icon: Icon.clock, group: 'Cadastros' },
+  { to: '/relatorio', label: 'Relatórios', icon: Icon.chart, group: 'Sistema' },
+  { to: '/historico', label: 'Histórico', icon: Icon.history, group: 'Sistema' },
+  { to: '/configuracoes', label: 'Configurações', icon: Icon.settings, group: 'Sistema' },
 ];
+const GROUPS = ['Escalas', 'Cadastros', 'Sistema'];
 
 const TABS: NavItem[] = [
   { to: '/', label: 'Início', icon: Icon.home, end: true },
@@ -75,33 +76,39 @@ export function Layout() {
 
   return (
     <div className={`app ${auto ? 'sb-auto' : ''}`}>
-      <aside className={`sidebar no-print ${open ? 'open' : ''}`} aria-label="Menu principal">
-        <div className="sb-brand">
-          <Logo size={30} />
+      <aside className={`sidebar nv no-print ${open ? 'open' : ''}`} aria-label="Menu principal">
+        <div className="nv-brand">
+          <Logo size={28} />
           <button className="sb-close" onClick={() => setOpen(false)} aria-label="Fechar menu"><Icon.close /></button>
         </div>
-        <div className="sb-profile">
-          <div className="avatar avatar-lg">{initials}</div>
-          <div className="sb-user-text">
-            <strong>{name}</strong>
-            <span>{me?.isAdmin ? 'Administrador' : 'Operador'}</span>
-          </div>
-        </div>
-        <nav className="sb-nav">
-          {NAV.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `sb-link ${isActive ? 'active' : ''}`}>
-              <n.icon /><span>{n.label}</span>
-            </NavLink>
+        <nav className="nv-nav">
+          {GROUPS.map((g) => (
+            <div key={g} className="nv-group">
+              <div className="nv-title"><span>{g}</span></div>
+              {NAV.filter((n) => n.group === g).map((n) => (
+                <NavLink key={n.to} to={n.to} end={n.end} title={n.label} className={({ isActive }) => `nv-link ${isActive ? 'active' : ''}`}>
+                  <span className="nv-ico"><n.icon /></span><span className="nv-label">{n.label}</span>
+                </NavLink>
+              ))}
+              {g === 'Sistema' && (
+                <a className="nv-link" href="/manual/index.html" target="_blank" rel="noopener" title="Manual">
+                  <span className="nv-ico"><Icon.book /></span><span className="nv-label">Manual</span>
+                </a>
+              )}
+            </div>
           ))}
-          <a className="sb-link" href="/manual/index.html" target="_blank" rel="noopener"><Icon.report /><span>Manual</span></a>
         </nav>
-        <div className="sb-footer">
-          {me?.mode === 'demo' && <div className="sb-demo">Modo demonstração</div>}
+        <div className="nv-foot">
+          {me?.mode === 'demo' && <div className="nv-demo">Modo demonstração</div>}
           <InstallButton />
-          <button className={`sb-link sb-autotoggle ${auto ? 'on' : ''}`} onClick={(e) => { toggleAuto(); e.currentTarget.blur(); }} role="switch" aria-checked={auto} title="Recolher a barra automaticamente (abre ao passar o mouse)">
-            <Icon.chevronLeft /><span>Recolher automaticamente</span><i className="sb-switch" aria-hidden="true" />
+          <button className={`nv-toggle ${auto ? 'on' : ''}`} onClick={(e) => { toggleAuto(); e.currentTarget.blur(); }} role="switch" aria-checked={auto} title="Recolher a barra automaticamente (abre ao passar o mouse)">
+            <span className="nv-ico"><Icon.chevronLeft /></span><span className="nv-label">Recolher menu</span><i className="nv-switch" aria-hidden="true" />
           </button>
-          <button className="sb-link sb-logout" onClick={() => void logout()} disabled={!online}><Icon.logout /><span>Sair</span></button>
+          <div className="nv-me">
+            <div className="avatar">{initials}</div>
+            <div className="nv-me-text"><strong>{name}</strong><span>{me?.isAdmin ? 'Administrador' : 'Operador'}</span></div>
+            <button className="nv-out" onClick={() => void logout()} disabled={!online} title="Sair" aria-label="Sair"><Icon.logout /></button>
+          </div>
         </div>
       </aside>
       {open && <div className="sb-overlay no-print" onClick={() => setOpen(false)} />}
