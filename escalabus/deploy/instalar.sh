@@ -336,5 +336,6 @@ Comandos úteis:
   sudo systemctl status escalabus      # situação
   sudo journalctl -u escalabus -f      # registros
   sudo bash instalar.sh                # atualizar para a versão mais nova
-Dados (banco local): $DATA  (faça backup desta pasta)
 FIM
+if [ -n "$SHARED_DB" ]; then echo "Banco de dados: Supabase (o mesmo da Vercel)."
+else echo "Dados (banco local): $DATA  (faça backup desta pasta)"; fi
