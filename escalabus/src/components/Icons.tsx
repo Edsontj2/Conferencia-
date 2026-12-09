@@ -10,6 +10,8 @@ function Svg({ children, size = 20 }: { children: ReactNode; size?: number }) {
 export const Icon = {
   home: () => <Svg><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V21h14V9.5" /><path d="M10 21v-6h4v6" /></Svg>,
   calendar: () => <Svg><rect x="3" y="4.5" width="18" height="16.5" rx="2" /><path d="M3 9.5h18M8 3v3M16 3v3" /><path d="M7.5 13.5h3M13.5 13.5h3M7.5 17h3" /></Svg>,
+  weekend: () => <Svg><rect x="3" y="4.5" width="18" height="16.5" rx="2" /><path d="M3 9.5h18M8 3v3M16 3v3" /><rect x="12.5" y="12.5" width="5" height="5" rx="1" fill="currentColor" stroke="none" /></Svg>,
+  book: () => <Svg><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z" /><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5" /><path d="M8 7.5h8M8 11h6" /></Svg>,
   report: () => <Svg><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /><path d="M9 12h7M9 15.5h7M9 19h4" /></Svg>,
   history: () => <Svg><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /><path d="M12 7.5V12l3 2" /></Svg>,
   people: () => <Svg><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5" /><circle cx="17" cy="9" r="2.5" /><path d="M16 14.6c2.6-.3 4.8 1.3 5.5 4.4" /></Svg>,
