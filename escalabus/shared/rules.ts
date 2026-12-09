@@ -102,7 +102,9 @@ export function candidateProblem(
   if (!opts.skipCadastro) {
     if (person.role !== roleOf(role)) return { code: 'ROLE', text: `é ${person.role}, não ${ROLE_TEXT[role]}` };
     if (!person.active) return { code: 'PERSON_INACTIVE', text: 'está inativo(a)' };
-    if (!ctx.settings.allowOutsideShift && entryTimesValid(entry) && !fitsAvailability(entry.date, entry.startTime, entry.endTime, person.availStart, person.availEnd)) {
+    // no dia da dobra (sobra) a pessoa faz manhã e tarde: o turno não vale
+    if (!ctx.settings.allowOutsideShift && !ctx.doubles?.get(person.id)?.has(entry.date) && entryTimesValid(entry)
+      && !fitsAvailability(entry.date, entry.startTime, entry.endTime, person.availStart, person.availEnd)) {
       return { code: 'AVAILABILITY', text: `turno incompatível (disponível ${person.availStart}–${person.availEnd})` };
     }
   }
@@ -201,7 +203,7 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
       }
       if (problem) {
         issues.push({ code: problem.code, severity: 'error', entryId: e.id, role, message: `${label(e)}: ${p.name} ${problem.text}.` });
-      } else if (!keep && ctx.settings.allowOutsideShift && isOutsideShift(e, p)) {
+      } else if (!keep && ctx.settings.allowOutsideShift && isOutsideShift(e, p) && !ctx.occ?.double.get(pid)?.has(e.date)) {
         issues.push({ code: 'OUTSIDE_SHIFT', severity: 'warning', entryId: e.id, role, message: `${label(e)}: ${p.name} fora do turno (disponível ${p.availStart}–${p.availEnd}) — dobra.` });
       }
     }
