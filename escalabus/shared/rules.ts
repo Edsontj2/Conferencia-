@@ -90,7 +90,12 @@ export function candidateProblem(
   entry: Entry,
   role: AssignRole,
   person: Person,
-  ctx: { settings: Pick<Settings, 'allowOutsideShift' | 'weekendAlternation'> & Partial<Pick<Settings, 'maxServicesPerDay' | 'allowBothDays'>>; confirmedIdx: Map<number, Set<string>> },
+  ctx: {
+    settings: Pick<Settings, 'allowOutsideShift' | 'weekendAlternation'> & Partial<Pick<Settings, 'maxServicesPerDay' | 'allowBothDays'>>;
+    confirmedIdx: Map<number, Set<string>>;
+    /** Sobras: dias em que a pessoa dobra. Dobrar no sábado para folgar no domingo não conta para a alternância. */
+    doubles?: Map<number, Set<string>>;
+  },
   others: Entry[],
   opts: { skipCadastro?: boolean } = {},
 ): Problem | null {
@@ -102,7 +107,7 @@ export function candidateProblem(
     }
   }
   // alternância semanal só quando ligada nas configurações (padrão antigo: ligada)
-  if (ctx.settings.weekendAlternation !== false) {
+  if (ctx.settings.weekendAlternation !== false && !ctx.doubles?.get(person.id)?.has(entry.date)) {
     const wc = weeklyConflict(person.id, entry.date, ctx.confirmedIdx);
     if (wc) return wc;
   }
@@ -190,7 +195,7 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
         continue;
       }
       // Sobreposição e limite diário são verificados abaixo de forma agregada; aqui: cadastro + alternância.
-      const problem = candidateProblem(e, role, p, { settings: { maxServicesPerDay: Infinity, allowOutsideShift: ctx.settings.allowOutsideShift, weekendAlternation: ctx.settings.weekendAlternation }, confirmedIdx }, [], { skipCadastro: keep });
+      const problem = candidateProblem(e, role, p, { settings: { maxServicesPerDay: Infinity, allowOutsideShift: ctx.settings.allowOutsideShift, weekendAlternation: ctx.settings.weekendAlternation }, confirmedIdx, doubles: ctx.occ?.double }, [], { skipCadastro: keep });
       if (ctx.occ?.off.get(pid)?.has(e.date) && !keep) {
         issues.push({ code: 'ABSENT', severity: 'error', entryId: e.id, role, message: `${label(e)}: ${p.name} tem ausência/sobra registrada neste dia.` });
       }

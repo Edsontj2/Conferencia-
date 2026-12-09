@@ -161,7 +161,7 @@ function solveRole(
     const res: number[] = [];
     pool.forEach((p, pi) => {
       if (input.exclusions?.get(p.id)?.has(e.date)) return;
-      if (!candidateProblem(e, role, p, { settings: input.settings, confirmedIdx }, [])) res.push(pi);
+      if (!candidateProblem(e, role, p, { settings: input.settings, confirmedIdx, doubles: input.doubles }, [])) res.push(pi);
     });
     return res;
   });

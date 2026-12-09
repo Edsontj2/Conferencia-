@@ -119,7 +119,7 @@ export function copyPrevious(slots: Entry[], prev: Entry[], ctx: RuleContext): {
       // folguista não tem serviço fixo: a vaga volta a ser vaga e o gerador decide
       if (p?.folguista) continue;
       const ok = !!p && !ctx.occ?.off.get(pid)?.has(e.date) && !isOutsideShift(e, p)
-        && !candidateProblem(e, role, p, { settings: ctx.settings, confirmedIdx }, slots);
+        && !candidateProblem(e, role, p, { settings: ctx.settings, confirmedIdx, doubles: ctx.occ?.double }, slots);
       if (!ok) { changed++; continue; }
       if (role === 'driver') { e.driverId = p.id; e.driverName = p.name; } else { e.conductorId = p.id; e.conductorName = p.name; }
       kept++;

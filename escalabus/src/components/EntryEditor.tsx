@@ -16,7 +16,7 @@ export function personOptions(entry: Entry, role: AssignRole, entries: Entry[], 
   return people.map((p) => {
     const keep = !!base && (role === 'driver' ? base.driverId : base.conductorId) === p.id &&
       base.date === entry.date && base.startTime === entry.startTime && base.endTime === entry.endTime;
-    const pr = candidateProblem(entry, role, p, { settings: ctx.settings, confirmedIdx }, others, { skipCadastro: keep });
+    const pr = candidateProblem(entry, role, p, { settings: ctx.settings, confirmedIdx, doubles: ctx.occ?.double }, others, { skipCadastro: keep });
     return { person: p, problem: pr?.text ?? null, count: historyCounts[p.id] ?? 0, outside: !pr && isOutsideShift(entry, p) };
   }).sort((a, b) => Number(!!a.problem) - Number(!!b.problem) || Number(a.outside) - Number(b.outside) || a.count - b.count || a.person.name.localeCompare(b.person.name, 'pt-BR'));
 }
