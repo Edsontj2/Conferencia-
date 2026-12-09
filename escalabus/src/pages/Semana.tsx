@@ -8,7 +8,7 @@ import { useApp } from '../state';
 import { PageHeader } from '../components/PageHeader';
 import { Icon } from '../components/Icons';
 import { IssuesPanel } from '../components/ui';
-import { AssistantPanel } from '../components/AssistantPanel';
+import { openAssistant } from '../components/AssistantPanel';
 import type { Issue, WeekEntry, WeekSchedule } from '../../shared/types';
 import { addDays, dayLabel, fmtDate, fmtHours, serviceMinutes, todayLocal } from '../../shared/time';
 import { mondayOf, newWeekId, weekDates } from '../../shared/week';
@@ -74,7 +74,6 @@ export function SemanaPage() {
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [showAssistant, setShowAssistant] = useState(false);
   const [activeDay, setActiveDay] = useState(0);
 
   const load = useCallback(async () => {
@@ -85,6 +84,16 @@ export function SemanaPage() {
     } catch (e) { setErr((e as Error).message); }
   }, [monday]);
   useEffect(() => { void load(); }, [load]);
+  // o assistente (chat flutuante) salvou um rascunho desta semana: recarrega
+  useEffect(() => {
+    const h = (e: Event) => {
+      if ((e as CustomEvent<{ monday: string }>).detail?.monday !== monday) return;
+      if (dirty && !confirm('O assistente alterou a escala desta semana. Recarregar e descartar as suas alterações não salvas?')) return;
+      void load();
+    };
+    window.addEventListener('escalabus:week-changed', h);
+    return () => window.removeEventListener('escalabus:week-changed', h);
+  }, [monday, dirty, load]);
 
   // validação ao editar (com atraso, para não chamar o servidor a cada tecla)
   const vTimer = useRef<number | undefined>(undefined);
@@ -193,7 +202,7 @@ export function SemanaPage() {
           {busy && <span className="muted small">{busy}</span>}
         </div>
         <div className="wk-actions">
-          <button className="btn btn-ai" disabled={!online} onClick={() => setShowAssistant((v) => !v)}><Icon.dice /> Assistente</button>
+          <button className="btn btn-ai" disabled={!online} onClick={openAssistant}><Icon.chat /> Assistente</button>
           <button className="btn" disabled={!online || !!busy || status === 'confirmada'} onClick={generate}><Icon.shuffle /> Gerar automaticamente</button>
           <button className="btn" disabled={!entries.length || !!busy} onClick={() => void image('day')}><Icon.image /> Imagem do dia</button>
           <button className="btn" disabled={!entries.length || !!busy} onClick={() => void image('week')}><Icon.image /> Imagem da semana</button>
@@ -212,8 +221,6 @@ export function SemanaPage() {
         <div className={errors ? 'bad' : ''}><strong>{errors}</strong><span>erros</span></div>
         <div><strong>{overtime}</strong><span>pessoas com hora extra</span></div>
       </div>
-
-      {showAssistant && <AssistantPanel monday={monday} onApplied={() => { void load(); }} onClose={() => setShowAssistant(false)} />}
 
       {data && !entries.length && !busy && (
         <div className="empty">
@@ -239,7 +246,7 @@ export function SemanaPage() {
  * Editor de nome: texto livre (aceita colar do Excel qualquer nome) com sugestões do cadastro.
  * Nomes que não estão no cadastro ficam como digitados e aparecem como aviso.
  */
-function nameEditor(listId: string) {
+export function nameEditor(listId: string) {
   return {
     createCell: (cell: HTMLTableCellElement, value: Cell) => { cell.textContent = s(value).toUpperCase(); return cell; },
     updateCell: (cell: HTMLTableCellElement, value: Cell) => { const v = s(value).toUpperCase(); cell.textContent = v; return v; },
@@ -342,6 +349,8 @@ function WeekSheet({ dates, entries, issues, readOnly, drivers, conductors, onCh
       ondeleterow: () => onChange(collect()),
       onsort: () => onChange(collect()),
       onpaste: () => onChange(collect()),
+      onundo: () => onChange(collect()),
+      onredo: () => onChange(collect()),
     } as Parameters<typeof jspreadsheet>[1]);
     sheets.current = ws;
     // aba ativa
