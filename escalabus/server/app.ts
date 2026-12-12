@@ -70,7 +70,9 @@ const personIn = z.object({
   quinzenaUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   prefAmServiceId: z.number().int().nullable().optional(),
   prefPmServiceId: z.number().int().nullable().optional(),
-});
+  feriasDe: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  feriasAte: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+}).refine((p) => (!p.feriasDe && !p.feriasAte) || (!!p.feriasDe && !!p.feriasAte && p.feriasAte >= p.feriasDe), { message: 'Férias: informe o primeiro e o último dia (o último não pode ser antes do primeiro).' });
 const lineIn = z.object({ code: z.string().trim().min(1, 'Informe o código da linha.').max(30), description: z.string().trim().max(200).nullable().optional(), active: bool });
 const busIn = z.object({
   fleetNumber: z.string().trim().min(1, 'Informe o número do carro.').max(20),
@@ -321,9 +323,9 @@ export function createApp(opts: AppOptions) {
     const p = parse(personIn, req.body);
     const now = nowIso();
     const id = await data(req, (q) => one(q(`INSERT INTO people (name, role, shift_name, avail_start, avail_end, whatsapp, active, created_at, updated_at,
-      cargo, days_off, quinzena, quinzena_until, pref_am_service_id, pref_pm_service_id, folguista) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      cargo, days_off, quinzena, quinzena_until, pref_am_service_id, pref_pm_service_id, folguista, ferias_de, ferias_ate) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       [p.name, p.role, p.shiftName, p.availStart, p.availEnd, p.whatsapp ? normalizePhone(p.whatsapp) : null, p.active ? 1 : 0, now, now,
-        p.cargo, p.daysOff.join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null, p.folguista ? 1 : 0])));
+        p.cargo, p.daysOff.join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null, p.folguista ? 1 : 0, p.feriasDe ?? null, p.feriasAte ?? null])));
     res.status(201).json({ id });
   });
   app.put('/api/people/:id', async (req, res) => {
@@ -336,9 +338,9 @@ export function createApp(opts: AppOptions) {
         throw new HttpError(409, 'Esta pessoa já aparece em escalas; a função não pode ser alterada. Cadastre uma nova pessoa e inative esta.');
       }
       await q(`UPDATE people SET name = ?, role = ?, shift_name = ?, avail_start = ?, avail_end = ?, whatsapp = ?, active = ?, updated_at = ?,
-        cargo = ?, days_off = ?, quinzena = ?, quinzena_until = ?, pref_am_service_id = ?, pref_pm_service_id = ?, folguista = ? WHERE id = ?`,
+        cargo = ?, days_off = ?, quinzena = ?, quinzena_until = ?, pref_am_service_id = ?, pref_pm_service_id = ?, folguista = ?, ferias_de = ?, ferias_ate = ? WHERE id = ?`,
         [p.name, p.role, p.shiftName, p.availStart, p.availEnd, p.whatsapp ? normalizePhone(p.whatsapp) : null, p.active ? 1 : 0, nowIso(),
-          p.cargo, [...new Set(p.daysOff)].sort().join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null, p.folguista ? 1 : 0, id]);
+          p.cargo, [...new Set(p.daysOff)].sort().join(','), p.quinzena ? 1 : 0, p.quinzenaUntil ?? null, p.prefAmServiceId ?? null, p.prefPmServiceId ?? null, p.folguista ? 1 : 0, p.feriasDe ?? null, p.feriasAte ?? null, id]);
     });
     res.json({ ok: true });
   });

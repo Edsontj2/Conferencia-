@@ -1,3 +1,4 @@
+import { onVacation } from './occurrences.js';
 /**
  * Escala semanal (segunda a sexta): regras e gerador.
  *
@@ -73,7 +74,9 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
       if (p.daysOff?.includes(wd)) {
         issues.push({ code: 'DAY_OFF', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} está na folga fixa (${label(e.date)}).` });
       }
-      if (ctx.occ?.off.get(pid)?.has(e.date)) {
+      if (onVacation(p, e.date)) {
+        issues.push({ code: 'ABSENT', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} está de férias em ${label(e.date)} (até ${fmtDate(p.feriasAte!)}) e está escalado(a).` });
+      } else if (ctx.occ?.off.get(pid)?.has(e.date)) {
         const sobra = ctx.occ.double.has(pid) ? 'sobra/ausência' : 'ausência';
         issues.push({ code: 'ABSENT', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} tem ${sobra} registrada em ${label(e.date)} e está escalado(a).` });
       }

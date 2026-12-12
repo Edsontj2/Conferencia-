@@ -12,7 +12,17 @@ import { crossesMidnight } from '../../shared/time';
 
 export type PersonFormData = Omit<Person, 'id'> & { id?: number };
 type Form = PersonFormData;
-export const blankPerson: Form = { name: '', role: 'motorista', shiftName: '', availStart: '05:00', availEnd: '13:00', whatsapp: '', active: true, cargo: '', daysOff: [], quinzena: false, quinzenaUntil: null, prefAmServiceId: null, prefPmServiceId: null, folguista: false };
+/** Selo de férias: "De férias até dd/mm" (em curso) ou "Férias dd/mm–dd/mm" (marcadas para depois); some quando já passou. */
+function feriasBadge(p: { feriasDe?: string | null; feriasAte?: string | null }) {
+  if (!p.feriasDe || !p.feriasAte) return null;
+  const today = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  if (p.feriasAte < today) return null;
+  const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  const now = p.feriasDe <= today;
+  return <span className={`badge ${now ? 'badge-ferias' : 'badge-ferias-prox'}`}>{now ? `De férias até ${dm(p.feriasAte)}` : `Férias ${dm(p.feriasDe)}–${dm(p.feriasAte)}`}</span>;
+}
+
+export const blankPerson: Form = { name: '', role: 'motorista', shiftName: '', availStart: '05:00', availEnd: '13:00', whatsapp: '', active: true, cargo: '', daysOff: [], quinzena: false, quinzenaUntil: null, prefAmServiceId: null, prefPmServiceId: null, folguista: false, feriasDe: null, feriasAte: null };
 const DOW = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const daysOffText = (d?: number[]) => (d?.length ? [...d].sort().map((x) => DOW[x]).join(', ') : '—');
 
@@ -74,7 +84,7 @@ export function PessoasPage() {
                 return (
                   <tr key={p.id} className={p.active ? '' : 'row-off'}>
                     <td>{p.name}{p.cargo ? <div className="muted small">{p.cargo}</div> : null}</td>
-                    <td><span className={`role-badge ${p.role}`}>{ROLE_LABEL[p.role]}</span>{p.folguista && <span className="badge badge-folga" title="Cobre as vagas que sobram">Folguista</span>}</td>
+                    <td><span className={`role-badge ${p.role}`}>{ROLE_LABEL[p.role]}</span>{p.folguista && <span className="badge badge-folga" title="Cobre as vagas que sobram">Folguista</span>}{feriasBadge(p)}</td>
                     <td>{p.shiftName}</td>
                     <td className="nowrap">{p.availStart === p.availEnd ? '24 horas' : `${p.availStart}–${p.availEnd}${crossesMidnight(p.availStart, p.availEnd) ? ' (+1)' : ''}`}</td>
                     <td className="nowrap">{daysOffText(p.daysOff)}</td>
@@ -137,7 +147,7 @@ export function PersonForm({ initial, used, onClose, onSaved }: { initial: Form;
     try {
       const body = {
         name: f.name, role: f.role, shiftName: f.shiftName, availStart: f.availStart, availEnd: f.availEnd, whatsapp: f.whatsapp || null, active: f.active,
-        cargo: f.cargo ?? '', daysOff: f.daysOff ?? [], quinzena: !!f.quinzena, quinzenaUntil: f.quinzena ? f.quinzenaUntil || null : null, folguista: !!f.folguista,
+        cargo: f.cargo ?? '', daysOff: f.daysOff ?? [], quinzena: !!f.quinzena, quinzenaUntil: f.quinzena ? f.quinzenaUntil || null : null, folguista: !!f.folguista, feriasDe: f.feriasDe || null, feriasAte: f.feriasAte || null,
         prefAmServiceId: f.quinzena ? f.prefAmServiceId ?? null : null, prefPmServiceId: f.quinzena ? f.prefPmServiceId ?? null : null,
       };
       if (f.id) await send('PUT', `/api/people/${f.id}`, body); else await send('POST', '/api/people', body);
@@ -178,6 +188,13 @@ export function PersonForm({ initial, used, onClose, onSaved }: { initial: Form;
           <div className="dow-pick">{DOW.map((d, i) => (
             <button type="button" key={d} className={(f.daysOff ?? []).includes(i) ? 'on' : ''} onClick={() => toggleDay(i)}>{d}</button>
           ))}</div>
+        </Field>
+        <Field label="Férias (opcional)" hint="Nesse período a pessoa não entra em nenhuma escala (semana, fim de semana, gerador e assistente).">
+          <div className="field-row">
+            <input type="date" aria-label="Férias de" value={f.feriasDe ?? ''} onChange={(e) => { set('feriasDe', e.target.value || null); if (e.target.value && (!f.feriasAte || f.feriasAte < e.target.value)) set('feriasAte', e.target.value); }} />
+            <input type="date" aria-label="Férias até" value={f.feriasAte ?? ''} min={f.feriasDe ?? undefined} onChange={(e) => set('feriasAte', e.target.value || null)} />
+          </div>
+          {(f.feriasDe || f.feriasAte) && <button type="button" className="link-btn" onClick={() => { set('feriasDe', null); set('feriasAte', null); }}>Tirar férias</button>}
         </Field>
         <label className="check"><input type="checkbox" checked={!!f.folguista} onChange={(e) => { set('folguista', e.target.checked); if (e.target.checked) set('quinzena', false); }} /> <span><b>Folguista</b> — não tem serviço fixo: ao gerar a escala, cobre as vagas que sobram (folgas, faltas e sobras)</span></label>
         <label className="check"><input type="checkbox" checked={!!f.quinzena} onChange={(e) => { set('quinzena', e.target.checked); if (e.target.checked) set('folguista', false); }} /> <span><b>Quinzena</b> — trabalha de segunda a sexta em jornada dupla (manhã + tarde)</span></label>

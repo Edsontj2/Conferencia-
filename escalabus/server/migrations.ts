@@ -215,4 +215,11 @@ DELETE FROM occurrences a USING occurrences s
   WHERE a.kind = 'ausencia' AND s.kind = 'sobra' AND a.person_id = s.person_id AND s.date_from <= a.date_from AND s.date_to >= a.date_to;
 `,
   },
+  {
+    name: '011_data_ferias', scope: 'data', sql: `
+-- Férias (de/até): a pessoa não é escalada nesse período.
+ALTER TABLE people ADD COLUMN ferias_de text;
+ALTER TABLE people ADD COLUMN ferias_ate text;
+`,
+  },
 ];

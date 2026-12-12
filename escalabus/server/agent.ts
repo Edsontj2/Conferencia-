@@ -10,6 +10,7 @@ import { nameTokens, tokenMatch } from '../shared/names.js';
 import { addDays, dayLabel, fmtDate, isValidDate, serviceMinutes, todayLocal, weekendSaturdayOf } from '../shared/time.js';
 import { hoursByPerson, mondayOf, quinzenaOn } from '../shared/week.js';
 import { SERVICE_DAY_LABEL, type Person } from '../shared/types.js';
+import { onVacation } from '../shared/occurrences.js';
 
 /**
  * Assistente em conversa (OpenAI com ferramentas): consulta os dados do sistema antes de responder
@@ -63,6 +64,7 @@ const personInfo = (p: Person, monday: string) => ({
   folgas_fixas: (p.daysOff ?? []).map((d) => SERVICE_DAY_LABEL[d]).join(', ') || 'nenhuma',
   quinzena: quinzenaOn(p, monday) ? `sim${p.quinzenaUntil ? ` até ${fmtDate(p.quinzenaUntil)}` : ''}` : 'não',
   folguista: p.folguista ? 'sim (cobre as vagas que sobram)' : 'não',
+  ferias: p.feriasDe && p.feriasAte ? `de ${fmtDate(p.feriasDe)} a ${fmtDate(p.feriasAte)}` : 'nenhuma marcada',
 });
 
 const period = (a: { de?: string; ate?: string }, fallbackDays = 6) => {
@@ -177,7 +179,7 @@ async function runTool(q: Q, user: string, name: string, args: Record<string, un
       for (const o of await listOccurrences(q, d, d)) busy.add(o.personId);
       const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
       const funcao = str(args.funcao);
-      const free = st.people.filter((p) => p.active && !busy.has(p.id) && !(p.daysOff ?? []).includes(wd) && (!funcao || p.role === funcao));
+      const free = st.people.filter((p) => p.active && !busy.has(p.id) && !onVacation(p, d) && !(p.daysOff ?? []).includes(wd) && (!funcao || p.role === funcao));
       free.sort((x, y) => Number(!!y.folguista) - Number(!!x.folguista)); // folguistas primeiro
       return { dia: dia(d), livres: free.length, lista: free.slice(0, MAX_ROWS).map((p) => ({ id: p.id, nome: p.name, funcao: p.role, turno: p.shiftName, folguista: !!p.folguista })) };
     }

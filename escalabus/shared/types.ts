@@ -26,6 +26,9 @@ export interface Person {
   quinzenaUntil?: string | null;
   /** Folguista: sem serviço fixo; cobre as vagas que sobram na escala. */
   folguista?: boolean;
+  /** Férias: primeiro e último dia (AAAA-MM-DD); não é escalada nesse período. */
+  feriasDe?: string | null;
+  feriasAte?: string | null;
   prefAmServiceId?: number | null;
   prefPmServiceId?: number | null;
 }

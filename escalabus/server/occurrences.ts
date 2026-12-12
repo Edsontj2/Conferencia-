@@ -4,7 +4,7 @@ import type { Database, Mode, Q, Row } from './db.js';
 import { nowIso } from './db.js';
 import { HttpError } from './schedules.js';
 import { indexOccurrences } from '../shared/occurrences.js';
-import { isValidDate } from '../shared/time.js';
+import { addDays, isValidDate } from '../shared/time.js';
 import type { Occurrence, OccurrenceIndex } from '../shared/types.js';
 
 const mapOcc = (r: Row): Occurrence => ({
@@ -19,8 +19,19 @@ export async function listOccurrences(q: Q, from: string, to: string): Promise<O
   return rows.map(mapOcc);
 }
 
+/** Índice de quem não trabalha em cada dia: ausências, folgas das sobras e férias marcadas no cadastro. */
 export async function occurrenceIndex(q: Q, from: string, to: string): Promise<OccurrenceIndex> {
-  return indexOccurrences(await listOccurrences(q, from, to), from, to);
+  const idx = indexOccurrences(await listOccurrences(q, from, to), from, to);
+  const vac = await q<{ id: number; ferias_de: string; ferias_ate: string }>(
+    'SELECT id, ferias_de, ferias_ate FROM people WHERE ferias_de IS NOT NULL AND ferias_ate IS NOT NULL AND ferias_de <= ? AND ferias_ate >= ?', [to, from]);
+  for (const v of vac) {
+    const pid = Number(v.id);
+    for (let d = v.ferias_de < from ? from : v.ferias_de, i = 0; d <= v.ferias_ate && d <= to && i < 400; d = addDays(d, 1), i++) {
+      if (!idx.off.has(pid)) idx.off.set(pid, new Set());
+      idx.off.get(pid)!.add(d);
+    }
+  }
+  return idx;
 }
 
 const dm = (d: string) => `${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][new Date(`${d}T12:00:00Z`).getUTCDay()]} ${d.slice(8, 10)}/${d.slice(5, 7)}`;

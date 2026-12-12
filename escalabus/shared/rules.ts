@@ -1,3 +1,4 @@
+import { onVacation } from './occurrences.js';
 import {
   absInterval, addDays, dayLabel, fitsAvailability, fmtDate, isSaturday, isValidHM, overlaps, sundayOf,
 } from './time.js';
@@ -198,8 +199,10 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
       }
       // Sobreposição e limite diário são verificados abaixo de forma agregada; aqui: cadastro + alternância.
       const problem = candidateProblem(e, role, p, { settings: { maxServicesPerDay: Infinity, allowOutsideShift: ctx.settings.allowOutsideShift, weekendAlternation: ctx.settings.weekendAlternation }, confirmedIdx, doubles: ctx.occ?.double }, [], { skipCadastro: keep });
-      if (ctx.occ?.off.get(pid)?.has(e.date) && !keep) {
-        issues.push({ code: 'ABSENT', severity: 'error', entryId: e.id, role, message: `${label(e)}: ${p.name} tem ausência/sobra registrada neste dia.` });
+      if ((ctx.occ?.off.get(pid)?.has(e.date) || onVacation(p, e.date)) && !keep) {
+        issues.push({ code: 'ABSENT', severity: 'error', entryId: e.id, role, message: onVacation(p, e.date)
+          ? `${label(e)}: ${p.name} está de férias (até ${fmtDate(p.feriasAte!)}).`
+          : `${label(e)}: ${p.name} tem ausência/sobra registrada neste dia.` });
       }
       if (problem) {
         issues.push({ code: problem.code, severity: 'error', entryId: e.id, role, message: `${label(e)}: ${p.name} ${problem.text}.` });
