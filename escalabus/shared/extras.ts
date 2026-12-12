@@ -113,6 +113,9 @@ export function matchPerson(name: string, people: Person[], role: Role): number 
   for (const pool of [people.filter((p) => p.role === role), people]) {
     const exact = pool.filter((p) => nameTokens(p.name).join(' ') === typed.join(' '));
     if (exact.length === 1) return exact[0].id;
+    // outro nome da mesma pessoa (cadastros ligados): "EDSON JUNIOR" → EDSON TEIXEIRA
+    const alias = pool.filter((p) => (p.aliases ?? []).some((a) => nameTokens(a).join(' ') === typed.join(' ')));
+    if (!exact.length && alias.length === 1) return alias[0].id;
     const ms = findNameMatches(name, pool, (p) => p.name);
     if (!ms.length) continue;
     const { auto } = pickPerson(ms);

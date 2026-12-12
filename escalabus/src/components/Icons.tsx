@@ -28,6 +28,7 @@ export const Icon = {
   dice: () => <Svg><rect x="4" y="4" width="16" height="16" rx="3" /><circle cx="9" cy="9" r="1" fill="currentColor" /><circle cx="15" cy="15" r="1" fill="currentColor" /><circle cx="15" cy="9" r="1" fill="currentColor" /><circle cx="9" cy="15" r="1" fill="currentColor" /></Svg>,
   edit: () => <Svg size={17}><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></Svg>,
   trash: () => <Svg size={17}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /><path d="M10 11v6M14 11v6" /></Svg>,
+  link: () => <Svg size={17}><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></Svg>,
   swap: () => <Svg size={17}><path d="M7 4 3 8l4 4" /><path d="M3 8h13" /><path d="m17 20 4-4-4-4" /><path d="M21 16H8" /></Svg>,
   power: () => <Svg size={17}><path d="M12 3v8" /><path d="M6.3 7.3a8 8 0 1 0 11.4 0" /></Svg>,
   shuffle: () => <Svg><path d="M3 7h3.5c2 0 3.4 1 4.5 2.7l2 3.6C14.1 15 15.5 16 17.5 16H21" /><path d="M3 17h3.5c1.4 0 2.5-.5 3.4-1.4" /><path d="M14 8.4c.9-.9 2-1.4 3.5-1.4H21" /><path d="m18 4 3 3-3 3M18 13l3 3-3 3" /></Svg>,

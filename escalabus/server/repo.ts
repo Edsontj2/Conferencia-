@@ -32,7 +32,16 @@ export const mapEntry = (r: Row): Entry => ({
 });
 
 /* ---------- cadastros ---------- */
-export const listPeople = async (q: Q) => (await q('SELECT * FROM people ORDER BY lower(name), id')).map(mapPerson);
+export const listPeople = async (q: Q) => {
+  const people = (await q('SELECT * FROM people ORDER BY lower(name), id')).map(mapPerson);
+  const al = await q<{ person_id: number; alias: string }>('SELECT person_id, alias FROM person_aliases ORDER BY alias');
+  if (al.length) {
+    const m = new Map<number, string[]>();
+    for (const r of al) { const k = Number(r.person_id); if (!m.has(k)) m.set(k, []); m.get(k)!.push(String(r.alias)); }
+    for (const p of people) { const a = m.get(p.id); if (a) p.aliases = a; }
+  }
+  return people;
+};
 export const listLines = async (q: Q) => (await q('SELECT * FROM lines ORDER BY code')).map(mapLine);
 export const listBuses = async (q: Q) => (await q('SELECT * FROM buses ORDER BY fleet_number')).map(mapBus);
 export const listServices = async (q: Q) => (await q('SELECT * FROM services ORDER BY weekday DESC, start_time, id')).map(mapService);

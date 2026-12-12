@@ -5,6 +5,7 @@ import { useApp } from '../state';
 import { Icon } from '../components/Icons';
 import { IconAction, PageHeader } from '../components/PageHeader';
 import { ActiveBadge, Empty, Field, Modal } from '../components/ui';
+import { DuplicatesDialog, MergeDialog } from '../components/PeopleMerge';
 import type { Person } from '../../shared/types';
 import { ROLE_LABEL } from '../../shared/types';
 import { formatPhone, phoneProblem } from '../../shared/whatsapp';
@@ -34,6 +35,8 @@ export function PessoasPage() {
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('ativos');
   const [edit, setEdit] = useState<Form | null>(null);
+  const [merge, setMerge] = useState<{ person: Person; other?: Person } | null>(null);
+  const [dupes, setDupes] = useState(false);
 
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -59,7 +62,10 @@ export function PessoasPage() {
   return (
     <div>
       <PageHeader title="Cadastro de Pessoas" subtitle="Motoristas e cobradores, turnos e contatos"
-        right={<button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ ...blankPerson, role: role === 'cobrador' ? 'cobrador' : 'motorista' })}><Icon.plus /> Nova Pessoa</button>} />
+        right={<>
+          <button className="btn" disabled={!online} onClick={() => setDupes(true)}><Icon.link /> Nomes parecidos</button>
+          <button className="btn btn-primary" disabled={!online} onClick={() => setEdit({ ...blankPerson, role: role === 'cobrador' ? 'cobrador' : 'motorista' })}><Icon.plus /> Nova Pessoa</button>
+        </>} />
       <div className="panel">
       <div className="u-tabs">
         {[['', 'Todos'], ['motorista', 'Motoristas'], ['cobrador', 'Cobradores']].map(([v, l]) => (
@@ -94,6 +100,7 @@ export function PessoasPage() {
                     <td>{used}</td>
                     <td className="c"><span className="row-actions">
                       <IconAction title="Editar" disabled={!online} onClick={() => setEdit({ ...p, whatsapp: p.whatsapp ?? '' })}><Icon.edit /></IconAction>
+                      <IconAction kind="neutral" title="Ligar a outro cadastro da mesma pessoa" disabled={!online} onClick={() => setMerge({ person: p })}><Icon.link /></IconAction>
                       <IconAction kind="neutral" title={p.active ? 'Inativar' : 'Reativar'} disabled={!online} onClick={() => void toggle(p)}><Icon.power /></IconAction>
                       <IconAction kind="danger" title={used ? 'Já usada em escalas: inative em vez de excluir' : 'Excluir'} disabled={!online || used > 0} onClick={() => void remove(p)}><Icon.trash /></IconAction>
                     </span></td>
@@ -107,6 +114,9 @@ export function PessoasPage() {
       <p className="muted small panel-note">Pessoas que já participaram de escalas não podem ser excluídas — inative-as. O histórico guarda o nome usado em cada escala.</p>
       </div>
       {edit && <PersonForm initial={edit} used={edit.id ? (catalog.usage.people[edit.id] ?? 0) > 0 : false} onClose={() => setEdit(null)} onSaved={async () => { setEdit(null); await reloadCatalog(); }} />}
+      {dupes && <DuplicatesDialog people={catalog.people} onClose={() => setDupes(false)} onPick={(a, b) => { setDupes(false); setMerge({ person: a, other: b }); }} />}
+      {merge && <MergeDialog person={merge.person} initialOther={merge.other} people={catalog.people} usage={catalog.usage.people} onClose={() => setMerge(null)}
+        onDone={(r) => { setMerge(null); toast(`${r.dropped} ligado a ${r.keep.name}: ${r.schedules} serviço(s) de escala, ${r.imported} de escalas importadas e ${r.occurrences} falta(s)/sobra(s) passaram para ${r.keep.name}.`); void reloadCatalog(); }} />}
     </div>
   );
 }

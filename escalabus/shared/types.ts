@@ -29,6 +29,8 @@ export interface Person {
   /** Férias: primeiro e último dia (AAAA-MM-DD); não é escalada nesse período. */
   feriasDe?: string | null;
   feriasAte?: string | null;
+  /** Outros nomes da mesma pessoa (cadastros ligados); usados para reconhecer o nome em escalas importadas. */
+  aliases?: string[];
   prefAmServiceId?: number | null;
   prefPmServiceId?: number | null;
 }

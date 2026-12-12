@@ -361,6 +361,45 @@ export function createApp(opts: AppOptions) {
   };
   app.delete('/api/people/:id', guardedDelete('people', 'person', 'A pessoa'));
 
+  /**
+   * Liga dois cadastros da mesma pessoa (ex.: EDSON JUNIOR = EDSON TEIXEIRA). Fica o cadastro `keep`;
+   * escalas (semana, fim de semana, importadas), faltas/sobras e o acesso ao app da equipe passam para ele,
+   * o nome do outro vira apelido (reconhecido em escalas importadas) e o cadastro repetido é removido.
+   */
+  app.post('/api/people/merge', async (req, res) => {
+    const b = parse(z.object({ keep: z.number().int(), drop: z.number().int() }).refine((x) => x.keep !== x.drop, { message: 'Escolha duas pessoas diferentes.' }), req.body);
+    const mode = A(req).auth.mode as Mode;
+    const out = await data(req, async (q) => {
+      const [k] = await q<{ id: number; name: string; role: string; whatsapp: string | null }>('SELECT id, name, role, whatsapp FROM people WHERE id = ?', [b.keep]);
+      const [d] = await q<{ id: number; name: string; role: string; whatsapp: string | null }>('SELECT id, name, role, whatsapp FROM people WHERE id = ?', [b.drop]);
+      if (!k || !d) throw new HttpError(404, 'Pessoa não encontrada.');
+      if (k.role !== d.role) throw new HttpError(409, `${d.name} é ${d.role} e ${k.name} é ${k.role}: só dá para ligar cadastros da mesma função.`);
+      const n = async (sql: string, params: unknown[]) => (await q(`${sql} RETURNING 1 AS x`, params)).length;
+      let schedules = 0;
+      for (const t of ['week_entries', 'schedule_entries']) {
+        schedules += await n(`UPDATE ${t} SET driver_id = ?, driver_name = ? WHERE driver_id = ?`, [k.id, k.name, d.id]);
+        schedules += await n(`UPDATE ${t} SET conductor_id = ?, conductor_name = ? WHERE conductor_id = ?`, [k.id, k.name, d.id]);
+      }
+      // escalas importadas: o nome escrito na foto fica como está; só o vínculo muda
+      const imported = await n('UPDATE extra_rows SET driver_id = ? WHERE driver_id = ?', [k.id, d.id]) + await n('UPDATE extra_rows SET conductor_id = ? WHERE conductor_id = ?', [k.id, d.id]);
+      const occurrences = await n('UPDATE occurrences SET person_id = ? WHERE person_id = ?', [k.id, d.id]);
+      // registros repetidos que a junção possa ter criado
+      await q(`DELETE FROM occurrences o USING occurrences x WHERE o.person_id = ? AND x.person_id = o.person_id AND o.kind = x.kind
+        AND o.date_from = x.date_from AND o.date_to = x.date_to AND COALESCE(o.double_date, '') = COALESCE(x.double_date, '') AND o.id > x.id`, [k.id]);
+      const accounts = mode === 'real' ? await n('UPDATE employee_accounts SET person_id = ? WHERE person_id = ?', [k.id, d.id]) : 0;
+      const names = [d.name, ...(await q<{ alias: string }>('SELECT alias FROM person_aliases WHERE person_id = ?', [d.id])).map((r) => r.alias)];
+      for (const a of names) {
+        if (a.trim().toUpperCase() === k.name.trim().toUpperCase()) continue;
+        await q('INSERT INTO person_aliases (person_id, alias) VALUES (?, ?) ON CONFLICT (person_id, alias) DO NOTHING', [k.id, a.trim().toUpperCase()]);
+      }
+      if (!k.whatsapp && d.whatsapp) await q('UPDATE people SET whatsapp = ? WHERE id = ?', [d.whatsapp, k.id]);
+      await q('UPDATE people SET updated_at = ? WHERE id = ?', [nowIso(), k.id]);
+      await q('DELETE FROM people WHERE id = ?', [d.id]);
+      return { keep: { id: k.id, name: k.name }, dropped: d.name, schedules, imported, occurrences, accounts };
+    });
+    res.json(out);
+  });
+
   const LINE_DUP = 'Já existe uma linha com esse código.';
   /* ---------- horários das linhas (GTFS do GDF ou digitados) ---------- */
   const dayTimes = z.array(z.object({ time: hm, direction: z.string().max(80).default('') })).max(800);

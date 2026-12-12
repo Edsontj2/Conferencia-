@@ -82,3 +82,43 @@ export function normalizeBrPhone(raw: string): string {
   if (d.length === 10 || d.length === 11) return `55${d}`;
   return d;
 }
+
+const SUFFIX = new Set(['JUNIOR', 'JR', 'FILHO', 'NETO', 'SOBRINO', 'SOBRINHO', 'SEGUNDO']);
+
+/**
+ * Quão parecidos são dois nomes de pessoa (0 a 1), para sugerir cadastros repetidos:
+ *  - 0,95: grafia quase igual (erro de digitação, acento, letra dobrada);
+ *  - 0,85: mesmo primeiro nome e outra palavra em comum, ou um nome contido no outro (EDSON TEIXEIRA × EDSON TEIXEIRA SILVA);
+ *  - 0,7: mesmo primeiro nome e um deles é "JUNIOR/FILHO/NETO" (EDSON JUNIOR × EDSON TEIXEIRA);
+ *  - 0,5: só o primeiro nome igual; 0,4: mesmo sobrenome e mesma inicial.
+ */
+export function nameSimilarity(a: string, b: string): number {
+  const x = nameTokens(a); const y = nameTokens(b);
+  if (!x.length || !y.length) return 0;
+  const fx = x.join(' '); const fy = y.join(' ');
+  if (fx === fy) return 1;
+  // grafia quase igual: mesmas palavras, cada uma igual ou com 1 erro (palavras de 6+ letras) — evita PABLO × PAULO, SILVA × GILVAN
+  if (x.length === y.length && x.every((t, i) => tokenMatch(t, y[i]))) return 0.95;
+  const firstSame = tokenMatch(x[0], y[0]);
+  const restX = x.slice(1).filter((t) => !SUFFIX.has(t)); const restY = y.slice(1).filter((t) => !SUFFIX.has(t));
+  const shared = restX.filter((t) => restY.some((u) => tokenMatch(t, u))).length;
+  const contained = (p: string[], q: string[]) => p.length >= 2 && p.every((t) => q.some((u) => tokenMatch(t, u)));
+  if (firstSame && (shared >= 1 || contained(x, y) || contained(y, x))) return 0.85;
+  if (firstSame && (x.slice(1).some((t) => SUFFIX.has(t)) || y.slice(1).some((t) => SUFFIX.has(t)))) return 0.7;
+  if (firstSame) return 0.5;
+  if (x.length > 1 && y.length > 1 && tokenMatch(x[x.length - 1], y[y.length - 1]) && x[0][0] === y[0][0]) return 0.4;
+  return 0;
+}
+
+/** Pares de cadastros provavelmente repetidos (mesma função), do mais parecido para o menos. */
+export function similarPairs<T extends { id: number; name: string; role: string }>(people: T[], min = 0.7): { a: T; b: T; score: number }[] {
+  const out: { a: T; b: T; score: number }[] = [];
+  for (let i = 0; i < people.length; i++) {
+    for (let j = i + 1; j < people.length; j++) {
+      if (people[i].role !== people[j].role) continue;
+      const s = nameSimilarity(people[i].name, people[j].name);
+      if (s >= min) out.push({ a: people[i], b: people[j], score: s });
+    }
+  }
+  return out.sort((p, q) => q.score - p.score || p.a.name.localeCompare(q.a.name));
+}

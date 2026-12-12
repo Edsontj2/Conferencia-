@@ -1057,3 +1057,25 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .days-pick { flex-wrap: wrap; margin-top: .6rem; }
 .days-pick button { min-width: 92px; }
 .days-pick button.on { background: #eef2ff; color: #4338ca; border-color: #a5b4fc; }
+/* ---------- ligar cadastros da mesma pessoa ---------- */
+.mg-title { font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; margin: .8rem 0 .35rem; }
+.mg-list { display: flex; flex-direction: column; gap: .3rem; }
+.mg-item { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .5rem .6rem; border: 1px solid rgba(148, 163, 184, .25); border-radius: 12px; background: rgba(255, 255, 255, .7); cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.mg-item:hover { border-color: #a5b4fc; background: #eef2ff; }
+.mg-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.mg-info b { font-size: .88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg-info small { font-size: .74rem; color: #64748b; }
+.mg-score { font-size: .7rem; font-weight: 700; padding: .15rem .5rem; border-radius: 99px; background: #f1f5f9; color: #475569; white-space: nowrap; }
+.mg-score.s95, .mg-score.s100 { background: #fee2e2; color: #b91c1c; }
+.mg-score.s85 { background: #fef3c7; color: #92400e; }
+.mg-score.s70 { background: #e0e7ff; color: #3730a3; }
+.mg-pair { display: grid; gap: .5rem; margin: .6rem 0; }
+.mg-card { display: flex; align-items: center; gap: .6rem; padding: .6rem .7rem; border: 1.5px solid rgba(148, 163, 184, .3); border-radius: 14px; cursor: pointer; background: #fff; }
+.mg-card.on { border-color: #6366f1; background: #eef2ff; }
+.mg-card input { accent-color: #4f46e5; }
+.mg-what { margin: .4rem 0 .6rem; padding-left: 1.1rem; color: #475569; }
+.mg-dupes { display: flex; flex-direction: column; gap: .35rem; max-height: 60vh; overflow-y: auto; }
+.mg-dupe { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: .7rem; padding: .5rem .7rem; border: 1px solid rgba(148, 163, 184, .22); border-radius: 12px; background: rgba(255, 255, 255, .75); }
+.mg-names { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; font-size: .88rem; }
+.mg-eq { color: #94a3b8; }
+@media (max-width: 640px) { .mg-dupe { grid-template-columns: 1fr auto; } .mg-dupe .muted { display: none; } }
