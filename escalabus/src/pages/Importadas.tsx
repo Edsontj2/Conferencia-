@@ -19,20 +19,55 @@ export function ImportadasPage() {
   return id ? <Editor id={Number(id)} /> : <Lista />;
 }
 
+interface QuickOut { schedule: ExtraSchedule; created: { name: string }[]; problem: string | null; unlinked: number; readDate: string | null }
+
 function Lista() {
-  const { online, toast } = useApp();
+  const { online, toast, reloadCatalog } = useApp();
   const nav = useNavigate();
   const [items, setItems] = useState<ListItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [title, setTitle] = useState('ESCALA');
   const [date, setDate] = useState(todayLocal());
+  const [busy, setBusy] = useState<string | null>(null);
+  const [upErr, setUpErr] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { get<{ items: ListItem[] }>('/api/extras').then((r) => setItems(r.items)).catch((e) => setErr(e.message)); }, []);
 
-  const create = async () => {
+  /** Dia + foto: lê, liga os nomes, publica e abre a escala pronta (sem etapas de confirmação). */
+  const quick = async (f: File | undefined) => {
+    if (!f || !date) return;
+    setUpErr(null);
     try {
-      const s = await send<ExtraSchedule>('POST', '/api/extras', { title: title.trim().toUpperCase(), date });
+      setBusy('Preparando o arquivo…');
+      const mime = mimeOf(f);
+      let file: { name: string; mime: string; data: string };
+      if (mime.startsWith('image/')) file = await prepareImage(f);
+      else {
+        if (f.size > MAX) throw new Error('Arquivo muito grande (máximo 3 MB).');
+        file = { name: f.name, mime, data: toB64(await f.arrayBuffer()) };
+      }
+      setBusy('Lendo a escala da foto… (pode levar até 1 minuto)');
+      let createMissing = true;
+      try { createMissing = localStorage.getItem('eb-imp-autocreate') !== '0'; } catch { /* padrão: cadastra */ }
+      const r = await send<QuickOut>('POST', '/api/extras/quick', { date, file, createMissing });
+      if (r.created.length) void reloadCatalog();
+      if (r.problem) toast(`A escala foi salva como rascunho com o arquivo: ${r.problem}`, 'err');
+      else {
+        const extra = [
+          r.created.length ? `${r.created.length} pessoa(s) cadastrada(s)` : '',
+          r.unlinked ? `${r.unlinked} nome(s) sem vínculo no cadastro` : '',
+          r.readDate && r.readDate !== date ? `a foto diz ${fmtDate(r.readDate)}` : '',
+        ].filter(Boolean).join(' · ');
+        toast(`Escala de ${fmtDate(date)} publicada: ${r.schedule.rows.length} linha(s).${extra ? ` ${extra}.` : ''}`);
+      }
+      nav(`/importadas/${r.schedule.id}`);
+    } catch (e) { setUpErr((e as Error).message); } finally { setBusy(null); if (fileRef.current) fileRef.current.value = ''; }
+  };
+
+  const manual = async () => {
+    try {
+      const s = await send<ExtraSchedule>('POST', '/api/extras', { title: 'ESCALA', date });
       nav(`/importadas/${s.id}`);
     } catch (e) { toast((e as Error).message, 'err'); }
   };
@@ -40,10 +75,10 @@ function Lista() {
   return (
     <div>
       <PageHeader title="Escalas importadas" subtitle="Escalas feitas fora do sistema (foto, PDF ou planilha) para a equipe ver no app"
-        right={<button className="btn btn-primary" disabled={!online} onClick={() => setCreating(true)}><Icon.upload /> Nova escala importada</button>} />
+        right={<button className="btn btn-primary" disabled={!online} onClick={() => { setUpErr(null); setCreating(true); }}><Icon.upload /> Subir escala</button>} />
       <div className="alert alert-info">
-        Envie a <b>foto</b> ou o <b>PDF</b> da escala, confira as linhas na tabela e toque em <b>Publicar</b>. Os funcionários veem a escala no app da equipe,
-        com os serviços deles em destaque. Estas escalas não alteram as escalas de fim de semana nem as regras do gerador.
+        Toque em <b>Subir escala</b>, escolha o <b>dia</b> e a <b>foto</b> (ou PDF). O sistema lê a tabela, liga os nomes ao cadastro e já publica para a equipe ver no app.
+        Dá para corrigir depois, abrindo a escala. Estas escalas não alteram as escalas da semana e do fim de semana.
       </div>
       {err && <div className="alert alert-err">{err}</div>}
       {!items ? <p className="muted">Carregando…</p> : items.length === 0 ? <Empty>Nenhuma escala importada ainda.</Empty> : (
@@ -62,14 +97,18 @@ function Lista() {
         </div>
       )}
       {creating && (
-        <Modal title="Nova escala importada" onClose={() => setCreating(false)} footer={<>
-          <button className="btn" onClick={() => setCreating(false)}>Cancelar</button>
-          <button className="btn btn-primary" disabled={!title.trim() || !date} onClick={() => void create()}>Criar e enviar arquivo</button>
+        <Modal title="Subir escala" onClose={() => { if (!busy) setCreating(false); }} footer={<>
+          <button className="btn" disabled={!!busy} onClick={() => setCreating(false)}>Cancelar</button>
+          <button className="btn btn-primary" disabled={!date || !!busy || !online} onClick={() => fileRef.current?.click()}><Icon.image /> Escolher foto ou PDF</button>
         </>}>
           <div className="form-grid">
-            <Field label="Título" hint="Ex.: ESCALA DE ELEIÇÃO"><input value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
-            <Field label="Data"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+            <Field label="Dia da escala"><input type="date" value={date} disabled={!!busy} onChange={(e) => setDate(e.target.value)} /></Field>
           </div>
+          <input ref={fileRef} type="file" hidden accept="image/*,application/pdf,.pdf,.csv,text/csv" onChange={(e) => void quick(e.target.files?.[0])} />
+          {busy ? <div className="quick-busy"><span className="spinner" aria-hidden="true" /> {busy}</div>
+            : <p className="muted small">Escolha o dia e depois a foto da escala. Ela é lida e publicada na hora; você só abre para conferir, se quiser.</p>}
+          {upErr && <div className="alert alert-err">{upErr}</div>}
+          {!busy && <button type="button" className="link-btn" onClick={() => void manual()}>Prefiro montar a tabela à mão</button>}
         </Modal>
       )}
     </div>

@@ -1048,3 +1048,7 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .nt-list li > a { padding-right: 2.2rem; }
 .nt-x { position: absolute; top: 50%; right: .45rem; transform: translateY(-50%); width: 26px; height: 26px; border-radius: 50%; border: 0; background: transparent; color: #94a3b8; cursor: pointer; font-size: .8rem; display: grid; place-items: center; opacity: .65; }
 .nt-x:hover, .nt-x:focus-visible { opacity: 1; background: rgba(148, 163, 184, .18); color: #475569; }
+/* subir escala direto */
+.quick-busy { display: flex; align-items: center; gap: .6rem; padding: .8rem .9rem; border-radius: 12px; background: rgba(99, 102, 241, .08); color: #3730a3; font-size: .9rem; }
+.quick-busy .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid rgba(99, 102, 241, .25); border-top-color: #4f46e5; animation: qspin .8s linear infinite; flex: none; }
+@keyframes qspin { to { transform: rotate(360deg); } }
