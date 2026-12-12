@@ -4,11 +4,11 @@ import type { Database, Mode, Q } from './db.js';
 import { nowIso } from './db.js';
 import { HttpError } from './schedules.js';
 import * as repo from './repo.js';
-import { matchPerson, myRole, type ExtraFileMeta, type ExtraRow, type ExtraSchedule } from '../shared/extras.js';
+import { matchPerson, myRole, parseTable, type ExtraFileMeta, type ExtraRow, type ExtraSchedule } from '../shared/extras.js';
 import { aiEnabled, aiReadable, readScheduleFile } from './ai-reader.js';
 import { shiftWindow } from './seed.js';
 import { findNameMatches, nameTokens } from '../shared/names.js';
-import { parseHM, isValidHM, serviceMinutes } from '../shared/time.js';
+import { parseHM, isValidDate, isValidHM, serviceMinutes } from '../shared/time.js';
 import type { Person, Role } from '../shared/types.js';
 
 /** Tamanho máximo de cada arquivo (o limite do corpo da requisição na Vercel é 4,5 MB). */
@@ -57,6 +57,47 @@ const headIn = z.object({
 });
 
 /** Rotas do painel (chamar após a autenticação do painel). Usa o banco do modo da sessão (real/demonstração). */
+type Created = { id: number; name: string; role: Role; shiftName: string };
+
+/**
+ * Grava as linhas da escala importada ligando os nomes ao cadastro de pessoas.
+ * Com createMissing, cadastra quem não existe (função pela coluna, turno pelo horário) — só nomes com 2+ palavras
+ * e sem nenhum parecido no cadastro (parecido = o admin decide).
+ */
+async function writeRows(q: Q, id: number, rows: ExtraRow[], createMissing: boolean): Promise<Created[]> {
+  const created: Created[] = [];
+  const people = await repo.listPeople(q);
+  const known = new Set(people.map((p) => p.id));
+  const resolve = async (name: string, given: number | null, role: Role, start: string): Promise<number | null> => {
+    const n = name.trim().replace(/\s+/g, ' ').toUpperCase();
+    if (!n) return null;
+    if (given != null && known.has(given)) return given;
+    const hit = matchPerson(n, people, role);
+    if (hit != null) return hit;
+    if (!createMissing || nameTokens(n).length < 2 || findNameMatches(n, people, (x) => x.name).length) return null;
+    const shiftName = isValidHM(start) && parseHM(start) >= 10 * 60 ? 'Tarde' : 'Manhã';
+    const w = shiftWindow(new Set([shiftName]));
+    const now = nowIso();
+    const [{ id: pid }] = await q<{ id: number }>(`INSERT INTO people (name, role, shift_name, avail_start, avail_end, whatsapp, active, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?) RETURNING id`, [n, role, shiftName, w.start, w.end, now, now]);
+    const p: Person = { id: Number(pid), name: n, role, shiftName, availStart: w.start, availEnd: w.end, whatsapp: null, active: true };
+    people.push(p); known.add(p.id);
+    created.push({ id: p.id, name: n, role, shiftName });
+    return p.id;
+  };
+  await q('DELETE FROM extra_rows WHERE schedule_id = ?', [id]);
+  let pos = 0;
+  for (const r of rows) {
+    if (!r.driverName.trim() && !r.conductorName.trim() && !r.bus.trim() && !r.start.trim()) continue;
+    const driverId = await resolve(r.driverName, r.driverId, 'motorista', r.start.trim());
+    const conductorId = await resolve(r.conductorName, r.conductorId, 'cobrador', r.start.trim());
+    await q(`INSERT INTO extra_rows (schedule_id, position, seq, bus, start_time, line, end_time, driver_name, driver_id, conductor_name, conductor_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, pos++, r.seq.trim(), r.bus.trim(), r.start.trim(), r.line.trim(), r.end.trim(), r.driverName.trim(), driverId, r.conductorName.trim(), conductorId]);
+  }
+  return created;
+}
+
 export function registerExtraAdminRoutes(app: Express, db: Database, modeOf: (req: Request) => Mode, isAdmin: (req: Request) => boolean,
   parse: <T>(s: z.ZodType<T>, d: unknown) => T) {
   const data = <T>(req: Request, fn: (q: Q) => Promise<T>) => db.tx(modeOf(req), fn);
@@ -88,41 +129,11 @@ export function registerExtraAdminRoutes(app: Express, db: Database, modeOf: (re
   app.put('/api/extras/:id', async (req, res) => {
     const id = Number(req.params.id);
     const b = parse(headIn.extend({ rows: z.array(rowIn).max(600), createMissing: z.boolean().optional() }), req.body);
-    const created: { id: number; name: string; role: Role; shiftName: string }[] = [];
+    let created: Created[] = [];
     const out = await data(req, async (q) => {
       await must(q, id);
-      const people = await repo.listPeople(q);
-      const known = new Set(people.map((p) => p.id));
-      /** Liga ao cadastro; se não existir e createMissing, cadastra a pessoa (função da coluna, turno pelo horário). */
-      const resolve = async (name: string, given: number | null, role: Role, start: string): Promise<number | null> => {
-        const n = name.trim().replace(/\s+/g, ' ').toUpperCase();
-        if (!n) return null;
-        if (given != null && known.has(given)) return given;
-        const hit = matchPerson(n, people, role);
-        if (hit != null) return hit;
-        // só cadastra nome com 2+ palavras e sem nenhum parecido no cadastro (parecido = o admin decide)
-        if (!b.createMissing || nameTokens(n).length < 2 || findNameMatches(n, people, (x) => x.name).length) return null;
-        const shiftName = isValidHM(start) && parseHM(start) >= 10 * 60 ? 'Tarde' : 'Manhã';
-        const w = shiftWindow(new Set([shiftName]));
-        const now = nowIso();
-        const [{ id: pid }] = await q<{ id: number }>(`INSERT INTO people (name, role, shift_name, avail_start, avail_end, whatsapp, active, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?) RETURNING id`, [n, role, shiftName, w.start, w.end, now, now]);
-        const p: Person = { id: Number(pid), name: n, role, shiftName, availStart: w.start, availEnd: w.end, whatsapp: null, active: true };
-        people.push(p); known.add(p.id);
-        created.push({ id: p.id, name: n, role, shiftName });
-        return p.id;
-      };
       await q('UPDATE extra_schedules SET title = ?, date = ?, notes = ?, updated_at = ? WHERE id = ?', [b.title, b.date, b.notes ?? null, nowIso(), id]);
-      await q('DELETE FROM extra_rows WHERE schedule_id = ?', [id]);
-      let pos = 0;
-      for (const r of b.rows) {
-        if (!r.driverName.trim() && !r.conductorName.trim() && !r.bus.trim() && !r.start.trim()) continue;
-        const driverId = await resolve(r.driverName, r.driverId, 'motorista', r.start.trim());
-        const conductorId = await resolve(r.conductorName, r.conductorId, 'cobrador', r.start.trim());
-        await q(`INSERT INTO extra_rows (schedule_id, position, seq, bus, start_time, line, end_time, driver_name, driver_id, conductor_name, conductor_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, pos++, r.seq.trim(), r.bus.trim(), r.start.trim(), r.line.trim(), r.end.trim(), r.driverName.trim(), driverId, r.conductorName.trim(), conductorId]);
-      }
+      created = await writeRows(q, id, b.rows, !!b.createMissing);
       return loadExtra(q, id);
     });
     res.json({ ...out, created });
@@ -145,6 +156,49 @@ export function registerExtraAdminRoutes(app: Express, db: Database, modeOf: (re
     if (!isAdmin(req)) throw new HttpError(403, 'Somente administradores podem excluir escalas.');
     await data(req, async (q) => { await must(q, Number(req.params.id)); await q('DELETE FROM extra_schedules WHERE id = ?', [Number(req.params.id)]); });
     res.json({ ok: true });
+  });
+
+  /**
+   * Subir escala direto: escolhe o dia e a foto (ou PDF/CSV); o sistema lê a tabela, liga os nomes ao cadastro
+   * e publica, sem etapas de revisão. Se a leitura falhar, a escala fica como rascunho com o arquivo, para completar à mão.
+   */
+  app.post('/api/extras/quick', async (req, res) => {
+    const b = parse(z.object({
+      date: z.string().refine(isValidDate, 'Escolha o dia da escala.'),
+      title: z.string().trim().max(120).optional(),
+      createMissing: z.boolean().optional(),
+      file: z.object({ name: z.string().trim().min(1).max(200), mime: z.string(), data: z.string().min(1) }),
+    }), req.body);
+    if (!MIMES.includes(b.file.mime)) throw new HttpError(400, 'Tipo de arquivo não aceito. Envie foto (JPG/PNG), PDF ou planilha CSV.');
+    const size = Buffer.byteLength(b.file.data, 'base64');
+    if (size > MAX_FILE_BYTES) throw new HttpError(413, 'Arquivo muito grande (máximo 3 MB).');
+    // leitura fora da transação (pode levar até 1 minuto)
+    let read: { title: string; date: string; rows: ExtraRow[] } | null = null;
+    let problem: string | null = null;
+    try {
+      if (b.file.mime === 'text/csv' || b.file.mime === 'text/plain') read = { title: '', date: '', rows: parseTable(Buffer.from(b.file.data, 'base64').toString('utf8')) };
+      else if (aiReadable(b.file.mime)) {
+        const settings = await data(req, (q) => repo.getSettings(q));
+        read = await readScheduleFile(b.file.mime, b.file.data, { openaiModel: settings.aiModel });
+      } else problem = 'Planilha XLSX não é lida automaticamente: abra a escala e use "Colar do Excel".';
+      if (read && !read.rows.length) { problem = 'Não encontrei linhas de escala no arquivo.'; read = null; }
+    } catch (e) {
+      problem = e instanceof HttpError ? e.message : 'Falha na leitura automática.';
+    }
+    const title = (b.title?.trim() || read?.title || 'ESCALA').toUpperCase().slice(0, 120);
+    let created: Created[] = [];
+    const out = await data(req, async (q) => {
+      const now = nowIso();
+      const publish = !!read;
+      const [{ id }] = await q<{ id: number }>(`INSERT INTO extra_schedules (title, date, notes, status, created_at, updated_at, published_at)
+        VALUES (?, ?, NULL, ?, ?, ?, ?) RETURNING id`, [title, b.date, publish ? 'publicada' : 'rascunho', now, now, publish ? now : null]);
+      await q('INSERT INTO extra_files (schedule_id, name, mime, size, data, created_at) VALUES (?, ?, ?, ?, ?, ?)', [id, b.file.name, b.file.mime, size, b.file.data, now]);
+      if (read) created = await writeRows(q, Number(id), read.rows, b.createMissing !== false);
+      return loadExtra(q, Number(id));
+    });
+    const s = out!;
+    const unlinked = s.rows.filter((r) => (r.driverName && r.driverId == null) || (r.conductorName && r.conductorId == null)).length;
+    res.status(201).json({ schedule: s, created, problem, unlinked, readDate: read?.date || null });
   });
 
   /* ---------- arquivos ---------- */
@@ -177,7 +231,8 @@ export function registerExtraAdminRoutes(app: Express, db: Database, modeOf: (re
     const [f] = await data(req, (q) => q<R>('SELECT mime, data FROM extra_files WHERE id = ?', [Number(req.params.fid)]));
     if (!f) throw new HttpError(404, 'Arquivo não encontrado.');
     if (!aiReadable(String(f.mime))) throw new HttpError(400, 'A leitura automática aceita fotos e PDF. Para planilhas, use "Colar do Excel".');
-    res.json(await readScheduleFile(String(f.mime), String(f.data)));
+    const settings = await data(req, (q) => repo.getSettings(q));
+    res.json(await readScheduleFile(String(f.mime), String(f.data), { openaiModel: settings.aiModel }));
   });
 }
 
