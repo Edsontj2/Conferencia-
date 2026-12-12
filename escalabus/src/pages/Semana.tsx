@@ -7,7 +7,7 @@ import { ApiError, get, send } from '../api';
 import { useApp } from '../state';
 import { PageHeader } from '../components/PageHeader';
 import { Icon } from '../components/Icons';
-import { IssuesPanel } from '../components/ui';
+import { IssuesPanel, Modal } from '../components/ui';
 import { openAssistant } from '../components/AssistantPanel';
 import type { Issue, WeekEntry, WeekSchedule } from '../../shared/types';
 import { addDays, dayLabel, fmtDate, fmtHours, serviceMinutes, todayLocal } from '../../shared/time';
@@ -75,6 +75,7 @@ export function SemanaPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [activeDay, setActiveDay] = useState(0);
+  const [pickDays, setPickDays] = useState<string[] | null>(null); // gerar só alguns dias (modal)
 
   const load = useCallback(async () => {
     setErr(null);
@@ -131,6 +132,19 @@ export function SemanaPage() {
       toast(base + (r.unfilled ? `${r.unfilled} vaga(s) sem gente disponível.` : 'Todas as vagas preenchidas. Revise e salve.'));
     });
   };
+  /** Abre a escolha de dias: por padrão, os dias desta semana depois de hoje (ou a semana toda, se ainda não começou). */
+  const openPickDays = () => {
+    const today = todayLocal();
+    const later = dates.filter((d) => d > today);
+    setPickDays(later.length && later.length < dates.length ? later : [...dates]);
+  };
+  const generateDays = (days: string[]) => run('Montando os dias escolhidos…', async () => {
+    const r = await send<{ entries: WeekEntry[]; issues: Issue[]; unfilled: number; changed: number; days: string[] }>('POST', '/api/week/generate', { monday, days, entries, seed: Date.now() % 2147483647 });
+    setEntries(r.entries); setIssues(r.issues); setDirty(true); setRev((x) => x + 1); setPickDays(null);
+    const which = r.days.map((d) => dayLabel(d).toLowerCase()).join(', ');
+    toast(`Gerado só ${which}: ${r.changed} troca(s) por falta/sobra/férias${r.unfilled ? `, ${r.unfilled} vaga(s) sem gente disponível` : ''}. Os outros dias ficaram iguais. Revise e salve.`);
+  });
+
   const confirmWeek = () => run('Confirmando…', async () => {
     if (dirty) await save();
     if (!schedule) throw new Error('Salve a escala antes de confirmar.');
@@ -204,6 +218,7 @@ export function SemanaPage() {
         <div className="wk-actions">
           <button className="btn btn-ai" disabled={!online} onClick={openAssistant}><Icon.chat /> Assistente</button>
           <button className="btn" disabled={!online || !!busy || status === 'confirmada'} onClick={generate}><Icon.shuffle /> Gerar automaticamente</button>
+          <button className="btn" disabled={!online || !!busy || status === 'confirmada'} onClick={openPickDays} title="Gerar só alguns dias (ex.: quinta e sexta) sem mexer nos outros"><Icon.calendar /> Gerar dias</button>
           <button className="btn" disabled={!entries.length || !!busy} onClick={() => void image('day')}><Icon.image /> Imagem do dia</button>
           <button className="btn" disabled={!entries.length || !!busy} onClick={() => void image('week')}><Icon.image /> Imagem da semana</button>
           {status === 'confirmada'
@@ -237,6 +252,20 @@ export function SemanaPage() {
         Cores: <span className="wk-legend bad">erro</span> <span className="wk-legend warn">aviso</span> <span className="wk-legend vac">vaga vazia</span> <span className="wk-legend pin">fixado a pedido</span>
       </p>
       {issues.length > 0 && <IssuesPanel issues={issues} />}
+      {pickDays && (
+        <Modal title="Gerar só alguns dias" onClose={() => setPickDays(null)} footer={<>
+          <button className="btn" onClick={() => setPickDays(null)}>Cancelar</button>
+          <button className="btn btn-primary" disabled={!pickDays.length || !!busy} onClick={() => void generateDays(pickDays)}><Icon.shuffle /> Gerar {pickDays.length} dia(s)</button>
+        </>}>
+          <p className="muted small">Use quando alguém faltar no meio da semana (atestado, férias). Registre a falta em <b>Faltas e sobras</b> e gere só os dias afetados:
+            quem já está escalado continua, sai só quem tem falta, sobra ou férias, e as vagas são cobertas (primeiro quem dobra, depois as pessoas normais e por último o folguista).
+            Os outros dias não mudam.</p>
+          <div className="dow-pick days-pick">{dates.map((d) => {
+            const on = pickDays.includes(d);
+            return <button type="button" key={d} className={on ? 'on' : ''} onClick={() => setPickDays(on ? pickDays.filter((x) => x !== d) : [...pickDays, d].sort())}>{dayLabel(d).slice(0, 3)} {fmtDate(d).slice(0, 5)}</button>;
+          })}</div>
+        </Modal>
+      )}
     </div>
   );
 }

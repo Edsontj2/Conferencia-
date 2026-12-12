@@ -102,6 +102,36 @@ export async function buildWeek(q: Q, monday: string, opts: { pins?: WeekPin[]; 
   return { ...r, ctx, basedOn: prev.monday };
 }
 
+/**
+ * Gera só alguns dias da semana (ex.: quinta e sexta, por causa de um atestado), sem mexer nos outros.
+ * Nos dias escolhidos mantém quem já está escalado, tira quem tem falta/sobra/férias e preenche as vagas
+ * com a prioridade de sempre (quem dobra, pessoas normais, folguista). Parte do que está na tela (base)
+ * ou da escala salva; dia sem nenhum serviço recebe os serviços cadastrados. Não grava.
+ */
+export async function proposeWeekDays(q: Q, monday: string, days: string[], base?: WeekEntry[], seed?: number) {
+  const week = new Set(Array.from({ length: 7 }, (_, i) => addDays(monday, i)));
+  const sel = new Set(days.filter((d) => week.has(d)));
+  if (!sel.size) throw new HttpError(400, 'Escolha pelo menos um dia desta semana.');
+  const peopleList = await repo.listPeople(q);
+  const current = base?.length ? resolveNames(base, peopleList) : (await openWeek(q, monday))?.entries ?? [];
+  const fresh = weekSlots(monday, await repo.listServices(q), await repo.listLines(q), await repo.listBuses(q));
+  // dia escolhido sem nenhuma linha na escala atual: entra com os serviços cadastrados
+  const slots = [...current, ...fresh.filter((e) => sel.has(e.date) && !current.some((c) => c.date === e.date))];
+  const r = await buildWeek(q, monday, { slots, keepAssigned: true, seed });
+  const before = new Map(current.map((e) => [e.id, e]));
+  const picked = r.entries.filter((e) => sel.has(e.date));
+  const entries = sortWeek([...current.filter((e) => !sel.has(e.date)), ...picked]);
+  let changed = 0;
+  for (const e of picked) {
+    const o = before.get(e.id);
+    if (!o) continue;
+    if (o.driverId !== e.driverId) changed++;
+    if (o.conductorId !== e.conductorId) changed++;
+  }
+  const unfilled = picked.reduce((t, e) => t + (e.driverId == null ? 1 : 0) + (e.conductorId == null ? 1 : 0), 0);
+  return { entries, unfilled, changed, kept: 0, basedOn: null, days: [...sel].sort(), pinProblems: [] as string[], issues: validateWeek(entries, r.ctx) };
+}
+
 /** Gera a proposta da semana (não grava). */
 export async function proposeWeek(q: Q, monday: string, pins: WeekPin[] = [], seed?: number) {
   const { ctx, ...r } = await buildWeek(q, monday, { pins, seed });
@@ -186,7 +216,12 @@ export function registerWeekRoutes(app: Express, db: Database, modeOf: (req: Req
   });
 
   app.post('/api/week/generate', async (req, res) => {
-    const b = parse(z.object({ monday: mondayIn, pins: z.array(pinIn).max(100).optional(), seed: z.number().int().optional() }), req.body);
+    const b = parse(z.object({
+      monday: mondayIn, pins: z.array(pinIn).max(100).optional(), seed: z.number().int().optional(),
+      // só alguns dias (ex.: quinta e sexta), mantendo o resto da semana; entries = o que está na tela
+      days: z.array(z.string().refine(isValidDate)).max(7).optional(), entries: z.array(entryIn).max(2000).optional(),
+    }), req.body);
+    if (b.days?.length) { res.json(await data(req, (q) => proposeWeekDays(q, b.monday, b.days!, b.entries, b.seed))); return; }
     res.json(await data(req, (q) => proposeWeek(q, b.monday, b.pins, b.seed)));
   });
 
