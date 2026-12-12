@@ -1052,3 +1052,5 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .quick-busy { display: flex; align-items: center; gap: .6rem; padding: .8rem .9rem; border-radius: 12px; background: rgba(99, 102, 241, .08); color: #3730a3; font-size: .9rem; }
 .quick-busy .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid rgba(99, 102, 241, .25); border-top-color: #4f46e5; animation: qspin .8s linear infinite; flex: none; }
 @keyframes qspin { to { transform: rotate(360deg); } }
+.badge-ferias { margin-left: .35rem; background: rgba(14, 165, 233, .12); color: #0369a1; border-color: rgba(14, 165, 233, .3); }
+.badge-ferias-prox { margin-left: .35rem; background: rgba(148, 163, 184, .14); color: #475569; border-color: rgba(148, 163, 184, .3); }

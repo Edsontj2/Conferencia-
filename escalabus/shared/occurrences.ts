@@ -27,4 +27,8 @@ export function mergeOff(idx: OccurrenceIndex, extra?: Map<number, Set<string>>)
   return { off, double: idx.double };
 }
 
+/** Está de férias na data (marcador de/até no cadastro da pessoa)? */
+export const onVacation = (p: { feriasDe?: string | null; feriasAte?: string | null }, date: string) =>
+  !!p.feriasDe && !!p.feriasAte && date >= p.feriasDe && date <= p.feriasAte;
+
 export const OCC_LABEL: Record<Occurrence['kind'], string> = { ausencia: 'Ausência', sobra: 'Sobra' };
