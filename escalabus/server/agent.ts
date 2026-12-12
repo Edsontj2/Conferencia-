@@ -6,6 +6,7 @@ import { createSchedule, generate as generateWeekend, HttpError, updateSchedule 
 import * as repo from './repo.js';
 import { listOccurrences } from './occurrences.js';
 import { applyPlan, assistantEnabled, DEFAULT_AI_MODEL, Plan, type PlanOut } from './assistant.js';
+import { openWeek, proposeWeekDays, saveWeek } from './week.js';
 import { nameTokens, tokenMatch } from '../shared/names.js';
 import { addDays, dayLabel, fmtDate, isValidDate, serviceMinutes, todayLocal, weekendSaturdayOf } from '../shared/time.js';
 import { hoursByPerson, mondayOf, quinzenaOn } from '../shared/week.js';
@@ -99,6 +100,13 @@ const tools = (): ChatCompletionTool[] => [
       name: 'gerar_fim_de_semana',
       description: 'ALTERA dados: gera a escala de sábado e domingo com as regras (repete o fim de semana anterior, respeita folgas, faltas e sobras) e salva como rascunho. Use quando pedirem a escala do fim de semana. Não mexe em escala já confirmada.',
       parameters: obj({ sabado: S('Sábado (AAAA-MM-DD) do fim de semana pedido, pelo calendário. Domingo também é aceito.') }),
+    },
+  },
+  {
+    type: 'function', function: {
+      name: 'gerar_dias_da_semana',
+      description: 'ALTERA dados: refaz só alguns dias da escala da semana (ex.: quinta e sexta, quando alguém pegou atestado), sem mexer nos outros. Mantém quem já está, tira quem tem falta/sobra/férias e cobre as vagas; salva como rascunho. Registre a falta antes com alterar_escala_da_semana (action "nenhuma").',
+      parameters: obj({ dias: { type: 'array', items: { type: 'string', description: 'AAAA-MM-DD (segunda a sexta da mesma semana)' } } }),
     },
   },
   {
@@ -232,6 +240,17 @@ async function runTool(q: Q, user: string, name: string, args: Record<string, un
         repetiu_de: g.basedOn ? fmtDate(g.basedOn) : 'nenhum (primeira escala)', vagas: g.unfilled.slice(0, 10).map((u) => u.description),
       };
     }
+    case 'gerar_dias_da_semana': {
+      const dias = (Array.isArray(args.dias) ? args.dias : []).map(str).filter(isValidDate).sort();
+      if (!dias.length) throw new HttpError(400, 'Informe os dias (AAAA-MM-DD).');
+      const monday = mondayOf(dias[0]);
+      const existing = await openWeek(q, monday);
+      if (existing?.status === 'confirmada') return { aviso: `A escala da semana de ${fmtDate(monday)} está confirmada. Reabra na tela da semana para o assistente alterar.` };
+      const r = await proposeWeekDays(q, monday, dias);
+      await saveWeek(q, user, { monday, entries: r.entries, id: existing?.id ?? null, source: 'assistente', notes: existing?.notes ?? null });
+      st.applied = true; st.weeks.add(monday); st.open = weekScreen(monday);
+      return { salvo: true, dias: r.days.map(dia), trocas: r.changed, vagas_sem_gente: r.unfilled, outros_dias: 'sem mudança' };
+    }
     case 'abrir_tela': {
       const t = SCREENS[str(args.tela)];
       if (!t) throw new HttpError(400, 'Tela desconhecida.');
@@ -271,6 +290,7 @@ Como trabalhar:
 - Só altere escalas (alterar_escala_da_semana, gerar_fim_de_semana) quando a gestora pedir. Ausências e sobras pedidas são registradas com alterar_escala_da_semana.
 - Ausência = não trabalha naquele(s) dia(s). Sobra = folga num dia (off) e dobra, fazendo dois serviços, em outro (double); "dobra no sábado para folgar no domingo" é sobra com off dom e double sab. O sistema aplica as duas regras ao montar: na dobra a pessoa assume um segundo serviço, mesmo que a escala já esteja preenchida.
 - Semana (seg a sex) com ausência/sobra: uma chamada de alterar_escala_da_semana com action "gerar" (ou "ajustar" se a semana já existe e só isso muda) e as ausências/sobras juntas.
+- Falta no meio da semana ("fulano pegou atestado quinta e sexta, cobre"): registre a ausência com alterar_escala_da_semana (action "nenhuma") e depois gerar_dias_da_semana só com esses dias; os outros dias não mudam.
 - Fim de semana com ausência/sobra: primeiro alterar_escala_da_semana com action "nenhuma" (week = segunda daquela semana) para registrar, depois gerar_fim_de_semana. Confira no resultado se a pessoa ficou com dois serviços no dia da dobra e conte isso na resposta.
 - Depois de alterar, diga qual semana ou fim de semana foi alterado, com as datas (a tela abre sozinha). Se ela pedir para ver/abrir uma tela, use abrir_tela.
 - Regras da montagem: fixação = pessoa X na linha/horário Y nos dias Z (vale fora do turno dela); linhas podem vir só pelo final (".6"); 6 da manhã = 06:00.
