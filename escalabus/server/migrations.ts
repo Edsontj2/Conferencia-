@@ -222,4 +222,14 @@ ALTER TABLE people ADD COLUMN ferias_de text;
 ALTER TABLE people ADD COLUMN ferias_ate text;
 `,
   },
+  {
+    name: '012_data_person_aliases', scope: 'data', sql: `
+-- Outros nomes da mesma pessoa (ao ligar dois cadastros, o nome do que sai vira apelido do que fica).
+CREATE TABLE person_aliases (
+  person_id integer NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  alias text NOT NULL,
+  PRIMARY KEY (person_id, alias)
+);
+`,
+  },
 ];
