@@ -149,7 +149,9 @@ export function applyDoubles(slots: Entry[], ctx: RuleContext) {
         if (mine.length >= 2) break;
         const fits = (e: Entry) => e.date === d && idOf(e) !== pid && isValidHM(e.startTime) && isValidHM(e.endTime) && !mine.some((m) => overlaps(iv(m), iv(e)));
         const pick = (inShift: boolean) => slots.filter((e) => fits(e) && (!inShift || !isOutsideShift(e, p)))
-          .sort((a, b) => Number(idOf(a) != null) - Number(idOf(b) != null) || load(idOf(b)) - load(idOf(a)))[0];
+          .sort((a, b) => Number(idOf(a) != null) - Number(idOf(b) != null)
+            || Number(!!(idOf(b) != null && ctx.people.get(idOf(b)!)?.folguista)) - Number(!!(idOf(a) != null && ctx.people.get(idOf(a)!)?.folguista))
+            || load(idOf(b)) - load(idOf(a)))[0];
         const e = pick(true) ?? pick(false);
         if (!e) break;
         if (role === 'driver') { e.driverId = p.id; e.driverName = p.name; } else { e.conductorId = p.id; e.conductorName = p.name; }
