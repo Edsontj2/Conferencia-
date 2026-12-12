@@ -206,8 +206,8 @@ function rng(seed: number) {
  *  2. quinzena — a pessoa faz manhã + tarde nos serviços preferenciais, segunda a sexta;
  *  3. repete a última escala — cada um no mesmo serviço do mesmo dia, se as regras dele não mudaram;
  *  4. titulares — serviço ainda vazio recebe a mesma pessoa a semana toda (folguistas ficam de fora);
- *  5. folguistas — vagas restantes (folgas, ausências) com quem tem sobra no dia, depois quem é folguista
- *     e, se ainda faltar, quem tem menos horas.
+ *  5. vagas restantes (folgas, ausências) — quem tem sobra no dia, depois as pessoas normais (menos horas)
+ *     e, por último, os folguistas.
  */
 export function generateWeek(input: WeekGenInput): WeekGenResult {
   const rand = rng(input.seed ?? Date.now());
@@ -349,7 +349,8 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
         if (!e) {
           const taken = (strict: boolean) => day
             .filter((x) => !free(x, role) && !x.pinned && idOf(x, role) !== pid && canTake(p, x, role, strict))
-            .sort((x, y) => daysOf(idOf(y, role)!).size - daysOf(idOf(x, role)!).size || minutesOf(idOf(y, role)!) - minutesOf(idOf(x, role)!));
+            .sort((x, y) => Number(!!pm.get(idOf(y, role)!)?.folguista) - Number(!!pm.get(idOf(x, role)!)?.folguista)
+              || daysOf(idOf(y, role)!).size - daysOf(idOf(x, role)!).size || minutesOf(idOf(y, role)!) - minutesOf(idOf(x, role)!));
           e = taken(true)[0] ?? taken(false)[0];
           if (e) release(e, role);
         }
@@ -386,14 +387,14 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
     }
   }
 
-  // 5. folguistas: vagas restantes — primeiro quem tem sobra (dobra) no dia, depois os folguistas,
-  //    e só então quem tem menos horas (para nenhuma vaga ficar vazia)
+  // 5. vagas restantes — primeiro quem tem sobra (dobra) no dia, depois as pessoas normais (quem tem menos horas)
+  //    e, por último, os folguistas
   let unfilled = 0;
   for (const e of sortWeek(entries)) {
     for (const role of ROLES) {
       if (!free(e, role)) continue;
       const pick = (strict: boolean) => people.filter((p) => canTake(p, e, role, strict))
-        .map((p) => ({ p, k: (doubles(p.id, e.date) ? -1e6 : 0) + (p.folguista ? -1e5 : 0) + minutesOf(p.id) + rand() * 30 })).sort((a, b) => a.k - b.k)[0]?.p;
+        .map((p) => ({ p, k: (doubles(p.id, e.date) ? -1e6 : 0) + (p.folguista ? 1e6 : 0) + minutesOf(p.id) + rand() * 30 })).sort((a, b) => a.k - b.k)[0]?.p;
       const p = pick(true) ?? pick(false);
       if (p) assign(e, role, p); else unfilled++;
     }

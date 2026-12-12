@@ -234,10 +234,9 @@ function solveRole(
     // Prioridade extra: quem tem sobra (dobra) no dia da vaga.
     const day = entries[pick].date;
     const sob = (pi: number) => (dbl(pi, day) ? 0 : 1);
-    // Folguista cobre o que sobra: com a escala repetida (vagas já preenchidas), as vagas abertas são buracos
-    // (folgas, faltas) e o folguista vem primeiro; montando do zero, os fixos vêm primeiro e o folguista por último.
-    const fol = (pi: number) => (prefilled > 0 ? (pool[pi].folguista ? 0 : 1) : (pool[pi].folguista ? 1 : 0));
-    pickOptions.sort((a, b) => sob(a) - sob(b) || outside(a, pick) - outside(b, pick) || fol(a) - fol(b) || load[a] - load[b] || rank.get(pool[a].id)! - rank.get(pool[b].id)!);
+    // Ordem: quem dobra (sobra) no dia, depois as pessoas normais e, por último, o folguista.
+    const fol = (pi: number) => (pool[pi].folguista ? 1 : 0);
+    pickOptions.sort((a, b) => sob(a) - sob(b) || fol(a) - fol(b) || outside(a, pick) - outside(b, pick) || load[a] - load[b] || rank.get(pool[a].id)! - rank.get(pool[b].id)!);
     for (const pi of pickOptions) {
       assign[pick] = pi;
       personSlots[pi].push(pick);

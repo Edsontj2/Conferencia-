@@ -74,4 +74,29 @@ describe('folguista cobre as vagas que sobram', () => {
     expect(g2.entries.some((e: E) => e.date === '2026-12-12' && e.conductorId === ids.fc)).toBe(true);
     expect(g2.unfilled).toEqual([]);
   });
+
+  it('prioridade nas vagas que sobram: quem dobra, depois as pessoas normais, por último o folguista', async () => {
+    // mais uma pessoa normal sem serviço fixo (há 3 serviços e agora 4 motoristas normais)
+    ids.m4 = (await person('Motorista Extra', 'motorista')).body.id;
+    const g1 = (await post('/api/week/generate', { monday: '2026-11-30' }).expect(200)).body;
+    await post('/api/week', { monday: '2026-11-30', entries: g1.entries }).expect(201);
+    const holders = new Set(g1.entries.map((e: E) => e.driverId));
+    const free = [ids.m1, ids.m2, ids.m3, ids.m4].find((id) => !holders.has(id))!;
+    // um titular falta na terça: vai a pessoa normal que está livre, não o folguista
+    const tue = g1.entries.find((e: E) => e.date === '2026-12-01')!;
+    await post('/api/occurrences', { personId: tue.driverId, kind: 'ausencia', dateFrom: '2026-12-08', dateTo: '2026-12-08' }).expect(201);
+    const g2 = (await post('/api/week/generate', { monday: '2026-12-07' }).expect(200)).body;
+    expect(g2.entries.some((e: E) => e.driverId === ids.fm)).toBe(false);
+    expect(g2.entries.some((e: E) => e.date === '2026-12-08' && e.driverId === free)).toBe(true);
+    // com sobra: quem dobra na quarta pega a vaga antes de todos (inclusive da pessoa livre e do folguista)
+    // falta quem faz 05:00–11:00; dobra quem faz 12:00–18:00 (horários que não se sobrepõem)
+    const wedOf = (start: string) => (g1.entries as (E & { startTime: string })[]).find((e) => e.date === '2026-12-02' && e.startTime === start)!.driverId;
+    const wedHolder = wedOf('05:00');
+    const doubler = wedOf('12:00');
+    await post('/api/occurrences', { personId: wedHolder, kind: 'ausencia', dateFrom: '2026-12-09', dateTo: '2026-12-09' }).expect(201);
+    await post('/api/occurrences', { personId: doubler, kind: 'sobra', dateFrom: '2026-12-11', doubleDate: '2026-12-09' }).expect(201);
+    const g3 = (await post('/api/week/generate', { monday: '2026-12-07' }).expect(200)).body;
+    expect(g3.entries.filter((e: E) => e.date === '2026-12-09' && e.driverId === doubler)).toHaveLength(2);
+    expect(g3.entries.some((e: E) => e.date === '2026-12-09' && e.driverId === ids.fm)).toBe(false);
+  });
 });
