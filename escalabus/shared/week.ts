@@ -146,7 +146,8 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
     for (const [date, xs] of byDate) {
       const maxDay = Math.max(ctx.settings.maxServicesPerDay, quinzenaOn(p, date) || dbl?.has(date) ? 2 : 1);
       if (xs.length > maxDay) {
-        for (const x of xs) issues.push({ code: 'DAY_LIMIT', severity: 'error', entryId: x.e.id, role: x.role, message: `${p.name} tem ${xs.length} serviços em ${label(date)} (máximo ${maxDay}).` });
+        for (const x of xs) issues.push({ code: 'DAY_LIMIT', severity: xs.length === 2 ? 'warning' : 'error', entryId: x.e.id, role: x.role,
+          message: xs.length === 2 ? `${p.name} dobra em ${label(date)} (2 serviços) para cobrir vaga.` : `${p.name} tem ${xs.length} serviços em ${label(date)} (máximo 2).` });
       }
       for (let i = 0; i < xs.length; i++) {
         for (let j = i + 1; j < xs.length; j++) {
@@ -497,54 +498,85 @@ export function hoursByPerson(items: { date: string; startTime: string; endTime:
   }).sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name));
 }
 
-/* ---------------- Semana completa: ajuste final entre a semana e o fim de semana ---------------- */
+/* ---------------- Vagas que sobraram: preenchimento final (semana + fim de semana) ---------------- */
 type Slot = { date: string; startTime: string; endTime: string; driverId: number | null; driverName: string; conductorId: number | null; conductorName: string; pinned?: boolean };
 
 /**
- * Cobre vagas que sobraram no fim de semana trocando dias: uma pessoa que poderia cobrir a vaga mas já tem o limite
- * de dias (por causa da semana) passa um dia de semana para outra pessoa que ainda tem dia livre, e assume a vaga.
- * Ninguém passa do limite do regime, ninguém trabalha na folga/falta, e vaga fixada a pedido não é tocada.
- * Altera as listas recebidas e devolve quantas vagas cobriu.
+ * A escala tem que sair completa. Depois do gerador, cada vaga ainda vazia é coberta, nesta ordem:
+ *  1. alguém livre no dia (no turno; se não houver, de outro turno — quem é da tarde cobre a manhã e vice-versa)
+ *     que ainda tem dia livre no regime; ou uma troca: quem pode cobrir mas está no limite de dias passa outro dia
+ *     dele para alguém com dia livre e assume a vaga;
+ *  2. o mesmo, aceitando quem está na folga sorteada do rodízio 5x2 (a folga passa para outro dia; domingo não);
+ *  3. dobra: quem já trabalha no dia faz um segundo serviço sem sobrepor horário (manhã + tarde).
+ * Ninguém passa do limite de dias do regime, ninguém trabalha em folga fixa, folga de domingo, férias ou falta,
+ * folguista fica por último e vaga fixada a pedido não é tocada. Altera as listas recebidas; devolve quantas cobriu.
  */
-export function rebalanceFullWeek(input: {
+export function fillVacancies(input: {
   week: Slot[]; weekend: Slot[]; people: Person[]; regime: Regime | undefined; allowOutsideShift: boolean;
-  /** false quando o fim de semana está confirmado: só as vagas de segunda a sexta são preenchidas. */
-  fillWeekend?: boolean;
-  /** 'dura' = folga fixa, férias, ausência; 'rodizio' = folga sorteada do 5x2 (pode trocar de dia se faltar gente). */
+  /** Pode receber pessoa / ceder um dia na troca? (ex.: escala confirmada, dias fora do ajuste) Padrão: tudo. */
+  editable?: (e: Slot) => boolean;
+  /** 'dura' = folga fixa, domingo do rodízio, férias, ausência; 'rodizio' = folga sorteada (pode trocar de dia). */
   offKind: (p: Person, date: string) => 'dura' | 'rodizio' | null;
+  /** Quem tem sobra (dobra registrada) no dia: entra primeiro. */
+  doubles?: Map<number, Set<string>>;
 }): number {
   const limit = regimeDays(input.regime);
-  const all = () => [...input.week, ...input.weekend];
-  const worksOn = (pid: number, d: string) => all().some((e) => e.date === d && (e.driverId === pid || e.conductorId === pid));
-  const daysOf = (pid: number) => new Set(all().filter((e) => e.driverId === pid || e.conductorId === pid).map((e) => e.date)).size;
-  const fits = (p: Person, e: Slot) => input.allowOutsideShift || !isValidHM(e.startTime) || fitsAvailability(e.date, e.startTime, e.endTime, p.availStart, p.availEnd);
-  let soft = false; // segunda rodada: aceita quem está na folga do rodízio (folga passa para outro dia)
+  const editable = input.editable ?? (() => true);
+  const all = [...input.week, ...input.weekend];
+  const has = (e: Slot, pid: number) => e.driverId === pid || e.conductorId === pid;
+  const dayOf = (pid: number, d: string) => all.filter((e) => e.date === d && has(e, pid));
+  const daysOf = (pid: number) => new Set(all.filter((e) => has(e, pid)).map((e) => e.date)).size;
+  const minutesOf = (pid: number) => all.filter((e) => has(e, pid)).reduce((t, e) => t + serviceMinutes(e.startTime, e.endTime), 0);
+  const inShift = (p: Person, e: Slot) => !isValidHM(e.startTime) || !isValidHM(e.endTime) || fitsAvailability(e.date, e.startTime, e.endTime, p.availStart, p.availEnd);
+  const clash = (pid: number, e: Slot) => {
+    if (!isValidHM(e.startTime) || !isValidHM(e.endTime)) return true;
+    const iv = absInterval(e.date, e.startTime, e.endTime);
+    return dayOf(pid, e.date).some((x) => !isValidHM(x.startTime) || !isValidHM(x.endTime) || overlaps(absInterval(x.date, x.startTime, x.endTime), iv));
+  };
+  let soft = false; let dobra = false;
   const offOk = (p: Person, d: string) => { const k = input.offKind(p, d); return !k || (soft && k === 'rodizio'); };
-  const can = (p: Person, e: Slot, role: AssignRole) => p.active && p.role === roleNeeded(role) && offOk(p, e.date) && !worksOn(p.id, e.date) && fits(p, e);
+  const can = (p: Person, e: Slot, role: AssignRole) => {
+    if (!p.active || p.role !== roleNeeded(role) || !offOk(p, e.date)) return false;
+    const today = dayOf(p.id, e.date);
+    if (!today.length) return true;
+    return dobra && today.length < 2 && !clash(p.id, e);
+  };
+  // ordem: quem tem sobra no dia, no turno, não folguista, menos dias, menos horas
+  const rank = (e: Slot) => (a: Person, b: Person) =>
+    Number(!!input.doubles?.get(b.id)?.has(e.date)) - Number(!!input.doubles?.get(a.id)?.has(e.date))
+    || Number(!inShift(a, e)) - Number(!inShift(b, e)) || Number(!!a.folguista) - Number(!!b.folguista)
+    || daysOf(a.id) - daysOf(b.id) || minutesOf(a.id) - minutesOf(b.id) || a.id - b.id;
   const put = (e: Slot, role: AssignRole, p: Person) => { if (role === 'driver') { e.driverId = p.id; e.driverName = p.name; } else { e.conductorId = p.id; e.conductorName = p.name; } };
+  const roomFor = (p: Person, d: string) => daysOf(p.id) < limit || dayOf(p.id, d).length > 0;
   let fixed = 0;
-  for (const round of [false, true]) {
-  soft = round;
-  for (const ew of [...input.week, ...(input.fillWeekend === false ? [] : input.weekend)]) {
-    for (const role of ROLES) {
-      if (idOf(ew as WeekEntry, role) != null) continue;
-      const cands = input.people.filter((p) => can(p, ew, role));
-      // 1) alguém que ainda tem dia livre
-      const direct = cands.find((p) => daysOf(p.id) < limit);
-      if (direct) { put(ew, role, direct); fixed++; continue; }
-      // 2) troca: P libera um dia de semana para Q (que tem dia livre) e assume a vaga do fim de semana
-      let done = false;
-      for (const p of cands) {
-        for (const x of input.week.filter((e) => e.date !== ew.date && idOf(e as WeekEntry, role) === p.id && !e.pinned)) {
-          const q = input.people.find((o) => o.id !== p.id && can(o, x, role) && daysOf(o.id) < limit);
-          if (!q) continue;
-          put(x, role, q); put(ew, role, p); fixed++; done = true; break;
+  for (const [s, dd] of [[false, false], [true, false], [true, true]] as const) {
+    soft = s; dobra = dd;
+    for (const ew of all) {
+      if (!editable(ew)) continue;
+      for (const role of ROLES) {
+        if (idOf(ew as WeekEntry, role) != null) continue;
+        const cands = input.people.filter((p) => can(p, ew, role) && (input.allowOutsideShift || dobra || soft || inShift(p, ew))).sort(rank(ew));
+        const direct = cands.find((p) => roomFor(p, ew.date));
+        if (direct) { put(ew, role, direct); fixed++; continue; }
+        // troca: P (sem dia livre) passa outro dia dele para Q (com dia livre ou, na rodada da dobra, que já trabalha
+        // naquele dia — ex.: um faz os 2 serviços do sábado e o outro fica livre para o domingo) e assume a vaga
+        let done = false;
+        for (const p of cands) {
+          for (const x of all.filter((e) => e.date !== ew.date && idOf(e as WeekEntry, role) === p.id && !e.pinned && editable(e) && dayOf(p.id, e.date).length === 1)) {
+            const q = input.people.filter((o) => o.id !== p.id && can(o, x, role) && roomFor(o, x.date)).sort(rank(x))[0];
+            if (!q) continue;
+            put(x, role, q); put(ew, role, p); fixed++; done = true; break;
+          }
+          if (done) break;
         }
-        if (done) break;
       }
     }
   }
-  }
   return fixed;
 }
+/** Compatível com o nome antigo (semana completa). */
+export const rebalanceFullWeek = (input: Parameters<typeof fillVacancies>[0] & { fillWeekend?: boolean }) => {
+  const wk = new Set(input.week);
+  return fillVacancies({ ...input, editable: input.fillWeekend === false ? (e) => wk.has(e) : input.editable });
+};
 

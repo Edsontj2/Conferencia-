@@ -7,13 +7,14 @@ import { ApiError, get, send } from '../api';
 import { useApp } from '../state';
 import { PageHeader } from '../components/PageHeader';
 import { Icon } from '../components/Icons';
-import { IssuesPanel, Modal } from '../components/ui';
-import { openAssistant } from '../components/AssistantPanel';
+import { IssuesPanel } from '../components/ui';
+import { EscalaTabs } from '../components/EscalaTabs';
 import { OffPanel, type OffItem } from '../components/OffPanel';
 import type { Issue, WeekEntry, WeekSchedule } from '../../shared/types';
 import { addDays, dayLabel, fmtDate, fmtHours, serviceMinutes, todayLocal } from '../../shared/time';
 import { mondayOf, newWeekId, weekDates } from '../../shared/week';
-import { downloadBlob, renderSheetsPng, type ImageSheet } from '../lib/scheduleImage';
+import { downloadBlob, offForImage, renderSheetsPng, type ImageSheet } from '../lib/scheduleImage';
+import type { WeekendData } from '../types';
 
 interface WeekData { monday: string; schedule: WeekSchedule | null; issues: Issue[]; settings: { regime?: string; dailyHours?: number }; off?: Record<string, OffItem[]> }
 
@@ -76,7 +77,6 @@ export function SemanaPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [activeDay, setActiveDay] = useState(0);
-  const [pickDays, setPickDays] = useState<string[] | null>(null); // gerar só alguns dias (modal)
 
   const load = useCallback(async () => {
     setErr(null);
@@ -124,18 +124,9 @@ export function SemanaPage() {
     await load();
     void out;
   });
-  const generate = () => {
-    if (entries.length && !confirm('Gerar de novo substitui a escala da tela (as alterações não salvas serão perdidas). Continuar?')) return;
-    void run('Montando a escala…', async () => {
-      const r = await send<{ entries: WeekEntry[]; issues: Issue[]; unfilled: number; basedOn: string | null; kept: number; changed: number }>('POST', '/api/week/generate', { monday, seed: Date.now() % 2147483647 });
-      setEntries(r.entries); setIssues(r.issues); setDirty(true); setRev((x) => x + 1);
-      const base = r.basedOn ? `Partiu da semana de ${fmtDate(r.basedOn)}: ${r.kept} vaga(s) repetidas${r.changed ? `, ${r.changed} mudaram por regra (folga, ausência, sobra, turno)` : ''}. ` : '';
-      toast(base + (r.unfilled ? `${r.unfilled} vaga(s) sem gente disponível.` : 'Todas as vagas preenchidas. Revise e salve.'));
-    });
-  };
   /** Segunda a domingo de uma vez: escala da semana + fim de semana, cada pessoa no limite do regime (5 dias no 5x2). */
   const generateFull = () => {
-    if ((entries.length || dirty) && !confirm('Gerar a semana completa (segunda a domingo) substitui o rascunho da semana e o do fim de semana. Escalas confirmadas não são alteradas. Continuar?')) return;
+    if ((entries.length || dirty) && !confirm('Gerar a escala de segunda a domingo substitui o rascunho da semana e o do fim de semana. Escalas confirmadas não são alteradas. Continuar?')) return;
     void run('Montando segunda a domingo…', async () => {
       const r = await send<{ notes: string[]; week: { unfilled: number } | null; weekend: { entries: number; unfilled: number } | null; limit: number; regime: string; people: number; full: number; over: number }>(
         'POST', '/api/week/full', { monday, seed: Date.now() % 2147483647 });
@@ -143,26 +134,13 @@ export function SemanaPage() {
       window.dispatchEvent(new CustomEvent('escalabus:weekend-changed', { detail: { saturday: addDays(monday, 5) } }));
       const vac = (r.week?.unfilled ?? 0) + (r.weekend?.unfilled ?? 0);
       toast([
-        `Semana completa salva como rascunho (seg a dom, ${r.regime}).`,
+        `Escala de segunda a domingo salva como rascunho (${r.regime}).`,
         `${r.people} pessoa(s) escalada(s), ${r.full} com ${r.limit} dias${r.over ? `, ${r.over} acima do limite` : ''}.`,
         vac ? `${vac} vaga(s) sem gente disponível.` : 'Todas as vagas preenchidas.',
         ...r.notes,
       ].join(' '), r.over || r.notes.some((n) => n.includes('não foi salvo')) ? 'err' : undefined);
     });
   };
-
-  /** Abre a escolha de dias: por padrão, os dias desta semana depois de hoje (ou a semana toda, se ainda não começou). */
-  const openPickDays = () => {
-    const today = todayLocal();
-    const later = dates.filter((d) => d > today);
-    setPickDays(later.length && later.length < dates.length ? later : [...dates]);
-  };
-  const generateDays = (days: string[]) => run('Montando os dias escolhidos…', async () => {
-    const r = await send<{ entries: WeekEntry[]; issues: Issue[]; unfilled: number; changed: number; days: string[] }>('POST', '/api/week/generate', { monday, days, entries, seed: Date.now() % 2147483647 });
-    setEntries(r.entries); setIssues(r.issues); setDirty(true); setRev((x) => x + 1); setPickDays(null);
-    const which = r.days.map((d) => dayLabel(d).toLowerCase()).join(', ');
-    toast(`Gerado só ${which}: ${r.changed} troca(s) por falta/sobra/férias${r.unfilled ? `, ${r.unfilled} vaga(s) sem gente disponível` : ''}. Os outros dias ficaram iguais. Revise e salve.`);
-  });
 
   const confirmWeek = () => run('Confirmando…', async () => {
     if (dirty) await save();
@@ -176,20 +154,27 @@ export function SemanaPage() {
     void run('Cancelando…', async () => { await send('POST', `/api/week/${schedule.id}/cancel`); toast('Escala cancelada.'); await load(); });
   };
 
-  const sheetsFor = (idx: number[]): ImageSheet[] => idx.map((i) => {
-    const date = dates[i];
-    return {
-      title: `ESCALA ${dayLabel(date).toUpperCase()} ${fmtDate(date).replace(/\//g, '-')}`,
-      subtitle: catalog?.settings.companyName,
-      rows: entries.filter((e) => e.date === date).map((e) => ({
-        seq: e.seq, bus: e.busFleet, start: e.startTime, line: e.lineCode, end: e.endTime, hours: hoursOf(e.startTime, e.endTime),
-        driver: e.driverName, conductor: e.conductorName, mark: !e.driverName || !e.conductorName ? 'vacancy' : undefined,
-      })),
-    };
+  const sheet = (date: string, rows: { seq: string; busFleet: string; startTime: string; lineCode: string; endTime: string; driverName: string; conductorName: string; driverId: number | null; conductorId: number | null }[], off?: OffItem[]): ImageSheet => ({
+    title: `ESCALA ${dayLabel(date).toUpperCase()} ${fmtDate(date).replace(/\//g, '-')}`,
+    subtitle: catalog?.settings.companyName,
+    rows: rows.map((e) => ({
+      seq: e.seq, bus: e.busFleet, start: e.startTime, line: e.lineCode, end: e.endTime, hours: hoursOf(e.startTime, e.endTime),
+      driver: e.driverName, conductor: e.conductorName, mark: !e.driverName || !e.conductorName ? 'vacancy' : undefined,
+    })),
+    off: offForImage(rows, catalog?.people ?? [], off),
   });
+  /** Imagem do dia ou da semana inteira (segunda a domingo), com quem folga em cada dia. */
   const image = (which: 'day' | 'week') => run('Gerando imagem…', async () => {
-    const idx = which === 'day' ? [activeDay] : [0, 1, 2, 3, 4];
-    const blob = await renderSheetsPng(sheetsFor(idx), `Gerada em ${new Date().toLocaleString('pt-BR')} · EscalaBus`);
+    const sheets = (which === 'day' ? [activeDay] : [0, 1, 2, 3, 4]).map((i) => sheet(dates[i], entries.filter((e) => e.date === dates[i]), data?.off?.[dates[i]]));
+    if (which === 'week') {
+      const sat = addDays(monday, 5);
+      const w = await get<WeekendData>(`/api/weekend/${sat}`).catch(() => null);
+      for (const d of [sat, addDays(sat, 1)]) {
+        const rows = (w?.schedule?.entries ?? []).filter((e) => e.date === d).map((e, k) => ({ ...e, seq: String(k + 1) }));
+        if (rows.length) sheets.push(sheet(d, rows, w?.off?.[d]));
+      }
+    }
+    const blob = await renderSheetsPng(sheets, `Gerada em ${new Date().toLocaleString('pt-BR')} · EscalaBus`);
     downloadBlob(blob, which === 'day' ? `escala-${dates[activeDay]}.png` : `escala-semana-${monday}.png`);
   });
 
@@ -220,12 +205,13 @@ export function SemanaPage() {
 
   return (
     <div className="semana">
-      <PageHeader title="Escala da semana" subtitle={`Segunda ${fmtDate(monday)} a sexta ${fmtDate(addDays(monday, 4))} · regime ${data?.settings.regime ?? '6x1'} · jornada ${data?.settings.dailyHours ?? 6}h`}
+      <PageHeader title="Escala" subtitle={`Segunda ${fmtDate(monday)} a sexta ${fmtDate(addDays(monday, 4))} · regime ${data?.settings.regime ?? '6x1'} · jornada ${data?.settings.dailyHours ?? 6}h`}
         right={<>
           <button className="btn" onClick={() => goWeek(-1)} title="Semana anterior"><Icon.chevronLeft /></button>
           <input type="date" className="week-pick" value={monday} onChange={(e) => e.target.value && setParams({ semana: mondayOf(e.target.value) })} />
           <button className="btn" onClick={() => goWeek(1)} title="Próxima semana"><Icon.chevronRight /></button>
         </>} />
+      <EscalaTabs monday={monday} active="semana" onLeave={() => !dirty || confirm('Sair sem salvar as alterações?')} />
 
       <div className="wk-bar">
         <div className="wk-status">
@@ -235,10 +221,7 @@ export function SemanaPage() {
           {busy && <span className="muted small">{busy}</span>}
         </div>
         <div className="wk-actions">
-          <button className="btn btn-ai" disabled={!online} onClick={openAssistant}><Icon.chat /> Assistente</button>
-          <button className="btn" disabled={!online || !!busy || status === 'confirmada'} onClick={generate}><Icon.shuffle /> Gerar automaticamente</button>
-          <button className="btn btn-primary" disabled={!online || !!busy || status === 'confirmada'} onClick={generateFull} title="Gera e salva a escala da semana e a do fim de semana juntas, respeitando o regime (5 dias trabalhados de 7 no 5x2)"><Icon.calendar /> Gerar semana completa</button>
-          <button className="btn" disabled={!online || !!busy || status === 'confirmada'} onClick={openPickDays} title="Gerar só alguns dias (ex.: quinta e sexta) sem mexer nos outros"><Icon.calendar /> Gerar dias</button>
+          <button className="btn btn-primary" disabled={!online || !!busy || status === 'confirmada'} onClick={generateFull} title="Gera e salva a escala de segunda a domingo, respeitando o regime (5 dias trabalhados de 7 no 5x2)"><Icon.shuffle /> Gerar escala</button>
           <button className="btn" disabled={!entries.length || !!busy} onClick={() => void image('day')}><Icon.image /> Imagem do dia</button>
           <button className="btn" disabled={!entries.length || !!busy} onClick={() => void image('week')}><Icon.image /> Imagem da semana</button>
           {status === 'confirmada'
@@ -259,7 +242,7 @@ export function SemanaPage() {
 
       {data && !entries.length && !busy && (
         <div className="empty">
-          Ainda não há escala desta semana. Use <b>Gerar automaticamente</b>, peça ao <b>Assistente</b> ou digite/cole direto na planilha abaixo.
+          Ainda não há escala desta semana. Use <b>Gerar escala</b> (monta de segunda a domingo) ou digite/cole direto na planilha abaixo.
         </div>
       )}
       {data && (
@@ -273,20 +256,6 @@ export function SemanaPage() {
       </p>
       {data?.off && <OffPanel off={data.off} dates={dates} day={activeDay} />}
       {issues.length > 0 && <IssuesPanel issues={issues} />}
-      {pickDays && (
-        <Modal title="Gerar só alguns dias" onClose={() => setPickDays(null)} footer={<>
-          <button className="btn" onClick={() => setPickDays(null)}>Cancelar</button>
-          <button className="btn btn-primary" disabled={!pickDays.length || !!busy} onClick={() => void generateDays(pickDays)}><Icon.shuffle /> Gerar {pickDays.length} dia(s)</button>
-        </>}>
-          <p className="muted small">Use quando alguém faltar no meio da semana (atestado, férias). Registre a falta em <b>Faltas e sobras</b> e gere só os dias afetados:
-            quem já está escalado continua, sai só quem tem falta, sobra ou férias, e as vagas são cobertas (primeiro quem dobra, depois as pessoas normais e por último o folguista).
-            Os outros dias não mudam.</p>
-          <div className="dow-pick days-pick">{dates.map((d) => {
-            const on = pickDays.includes(d);
-            return <button type="button" key={d} className={on ? 'on' : ''} onClick={() => setPickDays(on ? pickDays.filter((x) => x !== d) : [...pickDays, d].sort())}>{dayLabel(d).slice(0, 3)} {fmtDate(d).slice(0, 5)}</button>;
-          })}</div>
-        </Modal>
-      )}
     </div>
   );
 }
