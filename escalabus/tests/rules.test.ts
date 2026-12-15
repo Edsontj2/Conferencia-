@@ -14,6 +14,7 @@ function ctx(people: Person[], otherConfirmed: ConfirmedWork[] = [], extra: Part
   };
 }
 const codes = (entries: Entry[], c: RuleContext) => validateSchedule(entries, c).filter((i) => i.severity === 'error').map((i) => i.code);
+const warns = (entries: Entry[], c: RuleContext) => validateSchedule(entries, c).filter((i) => i.severity === 'warning').map((i) => i.code);
 const P = [person(1, 'motorista'), person(2, 'cobrador'), person(3, 'motorista'), person(4, 'cobrador')];
 
 describe('alternância semanal', () => {
@@ -31,12 +32,13 @@ describe('alternância semanal', () => {
     const e2 = [entry(SAT, '06:00', '12:00', { driverId: 1, conductorId: 2 })];
     expect(codes(e2, ctx(P, [{ personId: 1, date: '2026-10-11', scheduleId: 9 }]))).toEqual([]);
   });
-  it('um dia por fim de semana: bloqueia sábado e domingo do mesmo fim de semana (padrão)', () => {
+  it('um dia por fim de semana (padrão): sábado e domingo da mesma pessoa vira aviso, não bloqueia (cobre vaga)', () => {
     const e = [
       entry(SAT, '06:00', '12:00', { driverId: 1, conductorId: 2, busId: 1 }),
       entry(SUN, '06:00', '12:00', { driverId: 1, conductorId: 4, busId: 1 }),
     ];
-    expect(codes(e, ctx(P))).toContain('SAME_WEEKEND');
+    expect(codes(e, ctx(P))).not.toContain('SAME_WEEKEND');
+    expect(warns(e, ctx(P))).toContain('SAME_WEEKEND');
   });
   it('permite sábado e domingo no mesmo fim de semana quando configurado', () => {
     const e = [
@@ -49,7 +51,7 @@ describe('alternância semanal', () => {
   });
   it('quem trabalha sábado 10/10 não trabalha domingo 11/10 nem sábado 17/10, mas pode domingo 18/10', () => {
     const c10 = { ...ctx(P), saturday: '2026-10-10' };
-    expect(codes([entry('2026-10-10', '06:00', '12:00', { driverId: 1, conductorId: 2, busId: 1 }),
+    expect(warns([entry('2026-10-10', '06:00', '12:00', { driverId: 1, conductorId: 2, busId: 1 }),
       entry('2026-10-11', '06:00', '12:00', { driverId: 1, conductorId: 4, busId: 1 })], c10)).toContain('SAME_WEEKEND');
     const work = [{ personId: 1, date: '2026-10-10', scheduleId: 1 }];
     expect(codes([entry(SAT, '06:00', '12:00', { driverId: 1, conductorId: 2 })], ctx(P, work))).toContain('WEEKLY_PREV');
