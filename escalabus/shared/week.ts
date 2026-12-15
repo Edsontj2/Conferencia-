@@ -47,7 +47,66 @@ export function sundayOffWeek(personId: number, monday: string): boolean {
 /** Folga que não pode ser trocada de dia: a fixa do cadastro e o domingo do rodízio (domingo sim, domingo não). */
 export const hardOff = (kind: OffKind | null, date: string) => kind === 'fixa' || (kind === 'rodizio' && weekdayOf(date) === 0);
 
+/* Plano de folgas do rodízio por semana (calculado pela necessidade de cada dia; ver planRotation). */
+const rotationPlans = new Map<string, Map<number, string[]>>();
+/** Registra o plano de folgas da semana (servidor, a cada pedido; tela, com o plano que veio da API). */
+export function setRotationPlan(monday: string, plan: Map<number, string[]>) {
+  rotationPlans.delete(monday); rotationPlans.set(monday, plan);
+  while (rotationPlans.size > 24) rotationPlans.delete(rotationPlans.keys().next().value!);
+}
+export const rotationPlanFor = (monday: string) => rotationPlans.get(monday);
+
+const h32 = (txt: string) => { let h = 2166136261; for (const ch of txt) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; };
+/**
+ * Folgas do rodízio 5x2 pela necessidade: cada dia folga só quem sobra depois de cobrir os serviços do dia.
+ * Domingo continua domingo sim, domingo não (metade da equipe); as outras folgas (de segunda a sábado) vão, uma a uma,
+ * para o dia com mais gente sobrando naquela função — assim nenhum dia fica com folga demais e falta de gente.
+ * Ordem das pessoas e desempates sorteados por semana (estável), para variar os dias entre as pessoas e as semanas.
+ */
+export function planRotation(monday: string, people: Person[], services: Service[]): Map<number, string[]> {
+  const plan = new Map<number, string[]>();
+  const days = [0, 1, 2, 3, 4, 5].map((i) => addDays(monday, i)); // segunda a sábado
+  const sunday = addDays(monday, 6);
+  for (const role of ['motorista', 'cobrador'] as const) {
+    const team = people.filter((p) => p.active && p.role === role);
+    const quinz = (p: Person) => !!p.quinzena && (!p.quinzenaUntil || monday <= p.quinzenaUntil);
+    const rot = team.filter((p) => (p.daysOff ?? []).length < 2 && !quinz(p));
+    // sobra por dia = quem pode trabalhar - serviços do dia
+    const surplus = new Map(days.map((d) => {
+      const wd = weekdayOf(d);
+      const need = services.filter((x) => x.active && serviceRunsOn(x.weekday, wd)).length;
+      const avail = team.filter((p) => !(p.daysOff ?? []).includes(wd) && !onVacation(p, d) && !(quinz(p) && wd === 6)).length;
+      return [d, avail - need] as const;
+    }));
+    const picks = new Map<number, string[]>();
+    const want = new Map<number, number>();
+    for (const p of rot) {
+      const fixed = p.daysOff ?? [];
+      const sun = sundayOffWeek(p.id, monday) && !fixed.includes(0);
+      picks.set(p.id, sun ? [sunday] : []);
+      want.set(p.id, Math.max(0, 2 - fixed.length - (sun ? 1 : 0)));
+    }
+    const order = [...rot].sort((a, b) => h32(`${a.id}|${monday}`) - h32(`${b.id}|${monday}`));
+    for (let pass = 0; pass < 2; pass++) {
+      for (const p of order) {
+        const mine = picks.get(p.id)!;
+        if (pass >= want.get(p.id)!) continue;
+        const fixed = p.daysOff ?? [];
+        const opts = days.filter((d) => !fixed.includes(weekdayOf(d)) && !mine.includes(d) && !onVacation(p, d));
+        if (!opts.length) continue;
+        opts.sort((a, b) => surplus.get(b)! - surplus.get(a)! || h32(`${p.id}|${a}|${monday}`) - h32(`${p.id}|${b}|${monday}`));
+        mine.push(opts[0]);
+        surplus.set(opts[0], surplus.get(opts[0])! - 1);
+      }
+    }
+    for (const [id, ds] of picks) plan.set(id, ds);
+  }
+  return plan;
+}
+
 export function rotationOffDays(personId: number, monday: string): string[] {
+  const planned = rotationPlans.get(monday)?.get(personId);
+  if (planned) return planned;
   let h = 2166136261;
   for (const ch of `${personId}|${monday}`) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
   const next = () => { h = (Math.imul(h ^ (h >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return h / 4294967296; };
@@ -119,10 +178,10 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
       if (!p.active) issues.push({ code: 'INACTIVE', severity: 'error', entryId: e.id, role, message: `${p.name} está inativo(a).` });
       const off = regimeOff(p, e.date, ctx.settings.regime);
       if (off) {
-        issues.push({ code: 'DAY_OFF', severity: e.pinned || !hardOff(off, e.date) ? 'warning' : 'error', entryId: e.id, role,
+        issues.push({ code: 'DAY_OFF', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role,
           message: off === 'fixa' ? `${p.name} está na folga fixa (${label(e.date)}).`
             : hardOff(off, e.date) ? `${p.name} folga neste domingo (domingo sim, domingo não) e está escalado(a).`
-            : `${p.name} trabalha no dia da folga do rodízio 5x2 (${label(e.date)}); a folga passa para outro dia da semana.` });
+            : `${p.name} está de folga (rodízio 5x2) em ${label(e.date)} e está escalado(a).` });
       }
       if (onVacation(p, e.date)) {
         issues.push({ code: 'ABSENT', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} está de férias em ${label(e.date)} (até ${fmtDate(p.feriasAte!)}) e está escalado(a).` });
@@ -506,8 +565,7 @@ type Slot = { date: string; startTime: string; endTime: string; driverId: number
  *  1. alguém livre no dia (no turno; se não houver, de outro turno — quem é da tarde cobre a manhã e vice-versa)
  *     que ainda tem dia livre no regime; ou uma troca: quem pode cobrir mas está no limite de dias passa outro dia
  *     dele para alguém com dia livre e assume a vaga;
- *  2. o mesmo, aceitando quem está na folga sorteada do rodízio 5x2 (a folga passa para outro dia; domingo não);
- *  3. dobra: quem já trabalha no dia faz um segundo serviço sem sobrepor horário (manhã + tarde).
+ *  2. dobra: quem já trabalha no dia faz um segundo serviço sem sobrepor horário (manhã + tarde).
  * Ninguém passa do limite de dias do regime, ninguém trabalha em folga fixa, folga de domingo, férias ou falta,
  * folguista fica por último e vaga fixada a pedido não é tocada. Altera as listas recebidas; devolve quantas cobriu.
  */
@@ -515,7 +573,7 @@ export function fillVacancies(input: {
   week: Slot[]; weekend: Slot[]; people: Person[]; regime: Regime | undefined; allowOutsideShift: boolean;
   /** Pode receber pessoa / ceder um dia na troca? (ex.: escala confirmada, dias fora do ajuste) Padrão: tudo. */
   editable?: (e: Slot) => boolean;
-  /** 'dura' = folga fixa, domingo do rodízio, férias, ausência; 'rodizio' = folga sorteada (pode trocar de dia). */
+  /** Folga no dia (fixa, rodízio 5x2, férias, ausência, alternância): quem está de folga nunca entra. */
   offKind: (p: Person, date: string) => 'dura' | 'rodizio' | null;
   /** Quem tem sobra (dobra registrada) no dia: entra primeiro. */
   doubles?: Map<number, Set<string>>;
@@ -533,8 +591,8 @@ export function fillVacancies(input: {
     const iv = absInterval(e.date, e.startTime, e.endTime);
     return dayOf(pid, e.date).some((x) => !isValidHM(x.startTime) || !isValidHM(x.endTime) || overlaps(absInterval(x.date, x.startTime, x.endTime), iv));
   };
-  let soft = false; let dobra = false;
-  const offOk = (p: Person, d: string) => { const k = input.offKind(p, d); return !k || (soft && k === 'rodizio'); };
+  let dobra = false;
+  const offOk = (p: Person, d: string) => !input.offKind(p, d);
   const can = (p: Person, e: Slot, role: AssignRole) => {
     if (!p.active || p.role !== roleNeeded(role) || !offOk(p, e.date)) return false;
     const today = dayOf(p.id, e.date);
@@ -549,13 +607,14 @@ export function fillVacancies(input: {
   const put = (e: Slot, role: AssignRole, p: Person) => { if (role === 'driver') { e.driverId = p.id; e.driverName = p.name; } else { e.conductorId = p.id; e.conductorName = p.name; } };
   const roomFor = (p: Person, d: string) => daysOf(p.id) < limit || dayOf(p.id, d).length > 0;
   let fixed = 0;
-  for (const [s, dd] of [[false, false], [true, false], [true, true]] as const) {
-    soft = s; dobra = dd;
+  // a folga (inclusive a do rodízio 5x2) nunca é usada: quem está de folga no dia não entra
+  for (const dd of [false, true]) {
+    dobra = dd;
     for (const ew of all) {
       if (!editable(ew)) continue;
       for (const role of ROLES) {
         if (idOf(ew as WeekEntry, role) != null) continue;
-        const cands = input.people.filter((p) => can(p, ew, role) && (input.allowOutsideShift || dobra || soft || inShift(p, ew))).sort(rank(ew));
+        const cands = input.people.filter((p) => can(p, ew, role) && (input.allowOutsideShift || dobra || inShift(p, ew))).sort(rank(ew));
         const direct = cands.find((p) => roomFor(p, ew.date));
         if (direct) { put(ew, role, direct); fixed++; continue; }
         // troca: P (sem dia livre) passa outro dia dele para Q (com dia livre ou, na rodada da dobra, que já trabalha

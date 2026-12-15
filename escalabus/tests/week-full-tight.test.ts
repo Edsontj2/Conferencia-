@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp, prepareDatabase } from '../server/app';
 import { openDatabase } from '../server/db';
+import { regimeOff } from '../shared/week';
+import type { Person } from '../shared/types';
 
 const H = { 'X-Requested-With': 'EscalaBus' };
 type E = { date: string; driverId: number | null; conductorId: number | null };
 
 describe('semana completa no 5x2 com pouca gente', () => {
-  it('cobre todas as vagas: quem pode faz sábado e domingo, sem passar de 5 dias', async () => {
+  it('cobre todas as vagas sem passar de 5 dias e sem ninguém trabalhar na folga', async () => {
     let filled = 0;
     for (const seed of [1, 2, 3, 4, 5]) {
       const db = await openDatabase();
@@ -29,6 +31,12 @@ describe('semana completa no 5x2 com pouca gente', () => {
       const wk = (await agent.get('/api/week/2026-12-14')).body;
       const we = (await agent.get('/api/weekend/2026-12-19')).body;
       expect(we.issues.filter((i: { severity: string }) => i.severity === 'error')).toEqual([]);
+      // ninguém trabalha no dia da folga (fixa ou do rodízio 5x2)
+      expect([...wk.issues, ...we.issues].filter((i: { code: string }) => i.code === 'DAY_OFF')).toEqual([]);
+      const ppl = (await agent.get('/api/catalog')).body.people as Person[];
+      for (const e of [...wk.schedule.entries, ...we.schedule.entries] as E[]) for (const id of [e.driverId, e.conductorId]) {
+        if (id != null) expect(regimeOff(ppl.find((p) => p.id === id)!, e.date, '5x2')).toBeNull();
+      }
       const all: E[] = [...wk.schedule.entries, ...we.schedule.entries];
       const days = new Map<number, Set<string>>();
       for (const e of all) for (const id of [e.driverId, e.conductorId]) if (id != null) { if (!days.has(id)) days.set(id, new Set()); days.get(id)!.add(e.date); }
@@ -36,7 +44,7 @@ describe('semana completa no 5x2 com pouca gente', () => {
       if (r.week.unfilled + r.weekend.unfilled === 0) filled++;
       else console.log(`seed ${seed}: semana ${r.week.unfilled} vaga(s), fim de semana ${r.weekend.unfilled} vaga(s)`);
     }
-    // 4 pessoas por função (20 dias de trabalho) para 14 vagas: dá para cobrir tudo trocando a folga do rodízio de dia
+    // 4 pessoas por função (20 dias de trabalho) para 14 vagas: cobre tudo com dobra (manhã + tarde) quando falta gente
     expect(filled).toBe(5);
   }, 120_000);
 });

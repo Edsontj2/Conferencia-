@@ -4,6 +4,7 @@ import type { Database, Mode, Q, Row } from './db.js';
 import { nowIso } from './db.js';
 import { createSchedule, generate as generateWeekend, HttpError, updateSchedule, vacancyOffKind } from './schedules.js';
 import { indexConfirmed } from '../shared/rules.js';
+import { ensureRotation } from './rotation.js';
 import * as repo from './repo.js';
 import { addDays, isValidDate, weekdayOf } from '../shared/time.js';
 import { matchPerson } from '../shared/extras.js';
@@ -52,6 +53,7 @@ async function weekendWork(q: Q, monday: string) {
 }
 
 export async function weekContext(q: Q, monday: string): Promise<WeekContext & { peopleList: Person[] }> {
+  await ensureRotation(q, monday);
   const peopleList = await repo.listPeople(q);
   return {
     monday, people: new Map(peopleList.map((p) => [p.id, p])), settings: await repo.getSettings(q), weekendWork: await weekendWork(q, monday), peopleList,

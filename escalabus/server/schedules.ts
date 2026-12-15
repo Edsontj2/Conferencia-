@@ -7,6 +7,7 @@ import { buildSlotsFromServices, compareEntries, generateSchedule } from '../sha
 import { fillVacancies, hardOff, regimeDays, regimeOff } from '../shared/week.js';
 import { onVacation } from '../shared/occurrences.js';
 import { diffEntries } from '../shared/diff.js';
+import { ensureRotation } from './rotation.js';
 import { absInterval, addDays, isSaturday, isValidHM, overlaps, sundayOf, weekdayOf } from '../shared/time.js';
 import type { AssignRole, Entry, Issue, OccurrenceIndex, Person, Schedule, Settings } from '../shared/types.js';
 
@@ -35,6 +36,7 @@ const lockSchedules = (q: Q) => q('SELECT pg_advisory_xact_lock(7300452)');
 /** Contexto de regras de um fim de semana: cadastros + escalas confirmadas vizinhas (±7 dias). */
 export async function weekendContext(q: Q, saturday: string, scheduleId: number | null, baseline?: Entry[]): Promise<RuleContext> {
   if (!isSaturday(saturday)) throw new HttpError(400, 'A data base da escala precisa ser um sábado.');
+  await ensureRotation(q, addDays(saturday, -5));
   const sun = sundayOf(saturday);
   // Consultas em sequência: a transação usa uma única conexão.
   const people = await repo.listPeople(q);
@@ -105,6 +107,7 @@ export async function getWeekend(q: Q, saturday: string) {
     context: {
       otherConfirmed: ctx.otherConfirmed, historyMissing: ctx.historyMissing, historyCounts: await repo.historyCounts(q), occurrences: await listOccurrences(q, saturday, sundayOf(saturday)),
       weekWork: Object.fromEntries([...(ctx.weekWork ?? new Map())].map(([k, v]) => [k, [...v]])),
+      rotation: await ensureRotation(q, addDays(saturday, -5)),
     },
   };
 }

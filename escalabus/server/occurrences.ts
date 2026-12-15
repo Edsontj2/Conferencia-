@@ -5,6 +5,7 @@ import { nowIso } from './db.js';
 import { HttpError } from './schedules.js';
 import { indexOccurrences, onVacation } from '../shared/occurrences.js';
 import { regimeOff } from '../shared/week.js';
+import { ensureRotation } from './rotation.js';
 import * as repo from './repo.js';
 import { addDays, isValidDate } from '../shared/time.js';
 import type { Occurrence, OccurrenceIndex } from '../shared/types.js';
@@ -50,6 +51,7 @@ const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
  * férias, ausência, folga de sobra, folga fixa do cadastro ou rodízio do 5x2.
  */
 export async function offList(q: Q, from: string, to: string): Promise<Record<string, OffItem[]>> {
+  await ensureRotation(q, from, to);
   const people = (await repo.listPeople(q)).filter((p) => p.active);
   const settings = await repo.getSettings(q);
   const occ = await listOccurrences(q, from, to);
