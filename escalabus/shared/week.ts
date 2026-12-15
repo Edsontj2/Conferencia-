@@ -6,7 +6,7 @@ import { onVacation } from './occurrences.js';
  *  - função errada, pessoa inativa, horários sobrepostos, mais serviços no dia do que o permitido → erro;
  *  - trabalhar na folga fixa → erro (aviso se a vaga foi fixada pelo usuário/assistente);
  *  - regime 6x1/5x2: dias trabalhados na semana (segunda a domingo, contando a escala de fim de semana) acima do limite → erro;
- *  - fora do turno da pessoa → aviso; jornada do dia acima da jornada de referência → aviso de hora extra;
+ *  - fora do turno da pessoa → aviso; (hora extra não gera aviso);
  *  - vaga sem motorista/cobrador → pendência (impede confirmar);
  *  - ocorrências: escalado(a) no dia de ausência/sobra → erro; sobra sem a dobra → aviso;
  *  - 6x1: quem está na semana trabalha todos os dias úteis (salvo folga fixa ou ocorrência) → aviso se faltar dia.
@@ -158,7 +158,6 @@ const label = (d: string) => `${dayLabel(d).toLowerCase()} ${fmtDate(d).slice(0,
 
 export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
   const issues: Issue[] = [];
-  const dailyMin = (ctx.settings.dailyHours ?? 6) * 60;
   const limitDays = regimeDays(ctx.settings.regime);
   const perPerson = new Map<number, { e: WeekEntry; role: AssignRole }[]>();
   const scheduledDates = new Set(entries.map((e) => e.date));
@@ -201,7 +200,6 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
     const byDate = new Map<string, { e: WeekEntry; role: AssignRole }[]>();
     for (const x of list) { if (!byDate.has(x.e.date)) byDate.set(x.e.date, []); byDate.get(x.e.date)!.push(x); }
     const dbl = ctx.occ?.double.get(pid);
-    let extra = 0; let extraDays = 0; let total = 0;
     for (const [date, xs] of byDate) {
       const maxDay = Math.max(ctx.settings.maxServicesPerDay, quinzenaOn(p, date) || dbl?.has(date) ? 2 : 1);
       if (xs.length > maxDay) {
@@ -217,15 +215,8 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
           }
         }
       }
-      const min = xs.reduce((t, x) => t + serviceMinutes(x.e.startTime, x.e.endTime), 0);
-      total += min;
-      if (min > dailyMin) { extra += min - dailyMin; extraDays++; }
     }
-    // hora extra: um aviso por pessoa na semana (acima de 1h no total, para não poluir)
-    if (extra >= 60) {
-      issues.push({ code: 'OVERTIME', severity: 'warning', entryId: list[0].e.id, role: list[0].role,
-        message: `${p.name}: ${fmtHours(total)} na semana, ${fmtHours(extra)} de hora extra em ${extraDays} dia(s).` });
-    }
+    // hora extra não gera aviso na escala (as horas ficam no painel do Dashboard)
     const days = new Set([...byDate.keys(), ...(ctx.weekendWork.get(pid) ?? [])]);
     if (days.size > limitDays) {
       issues.push({ code: 'REGIME', severity: 'error', entryId: list[0].e.id, role: list[0].role, message: `${p.name} trabalha ${days.size} dias nesta semana; o regime ${ctx.settings.regime ?? '6x1'} permite ${limitDays}.` });
