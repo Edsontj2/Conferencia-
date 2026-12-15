@@ -9,7 +9,7 @@ import { applyPlan, assistantEnabled, DEFAULT_AI_MODEL, Plan, type PlanOut } fro
 import { openWeek, proposeWeekDays, saveWeek } from './week.js';
 import { nameTokens, tokenMatch } from '../shared/names.js';
 import { addDays, dayLabel, fmtDate, isValidDate, serviceMinutes, todayLocal, weekendSaturdayOf } from '../shared/time.js';
-import { hoursByPerson, mondayOf, quinzenaOn } from '../shared/week.js';
+import { hoursByPerson, mondayOf, quinzenaOn, regimeOff, rotationOffDays } from '../shared/week.js';
 import { SERVICE_DAY_LABEL, type Person } from '../shared/types.js';
 import { onVacation } from '../shared/occurrences.js';
 
@@ -62,7 +62,8 @@ function findPeople(people: Person[], nome: string) {
 }
 const personInfo = (p: Person, monday: string) => ({
   id: p.id, nome: p.name, funcao: p.role, cargo: p.cargo || undefined, turno: p.shiftName, disponivel: `${p.availStart}-${p.availEnd}`, ativo: p.active,
-  folgas_fixas: (p.daysOff ?? []).map((d) => SERVICE_DAY_LABEL[d]).join(', ') || 'nenhuma',
+  folgas_fixas: (p.daysOff ?? []).map((d) => SERVICE_DAY_LABEL[d]).join(', ') || 'nenhuma (no 5x2 entra no rodízio sorteado)',
+  rodizio_5x2_desta_semana: (p.daysOff ?? []).length ? undefined : rotationOffDays(p.id, monday).map(dia).join(', '),
   quinzena: quinzenaOn(p, monday) ? `sim${p.quinzenaUntil ? ` até ${fmtDate(p.quinzenaUntil)}` : ''}` : 'não',
   folguista: p.folguista ? 'sim (cobre as vagas que sobram)' : 'não',
   ferias: p.feriasDe && p.feriasAte ? `de ${fmtDate(p.feriasDe)} a ${fmtDate(p.feriasAte)}` : 'nenhuma marcada',
@@ -187,7 +188,8 @@ async function runTool(q: Q, user: string, name: string, args: Record<string, un
       for (const o of await listOccurrences(q, d, d)) busy.add(o.personId);
       const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
       const funcao = str(args.funcao);
-      const free = st.people.filter((p) => p.active && !busy.has(p.id) && !onVacation(p, d) && !(p.daysOff ?? []).includes(wd) && (!funcao || p.role === funcao));
+      const regime = (await repo.getSettings(q)).regime;
+      const free = st.people.filter((p) => p.active && !busy.has(p.id) && !onVacation(p, d) && !regimeOff(p, d, regime) && (!funcao || p.role === funcao));
       free.sort((x, y) => Number(!!y.folguista) - Number(!!x.folguista)); // folguistas primeiro
       return { dia: dia(d), livres: free.length, lista: free.slice(0, MAX_ROWS).map((p) => ({ id: p.id, nome: p.name, funcao: p.role, turno: p.shiftName, folguista: !!p.folguista })) };
     }

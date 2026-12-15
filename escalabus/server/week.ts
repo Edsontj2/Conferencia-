@@ -9,7 +9,7 @@ import { matchPerson } from '../shared/extras.js';
 import {
   generateWeek, hoursByPerson, mondayOf, newWeekId, prevKey, sortWeek, validateWeek, weekCanConfirm, weekSlots, type PreviousMap, type WeekContext,
 } from '../shared/week.js';
-import { occurrenceIndex } from './occurrences.js';
+import { occurrenceIndex, offList } from './occurrences.js';
 import { mergeOff } from '../shared/occurrences.js';
 import type { Person, WeekEntry, WeekPin, WeekSchedule } from '../shared/types.js';
 
@@ -204,6 +204,7 @@ export function registerWeekRoutes(app: Express, db: Database, modeOf: (req: Req
         monday, schedule, issues: schedule ? validateWeek(schedule.entries, ctx) : [],
         weekendDays: Object.fromEntries([...ctx.weekendWork].map(([k, v]) => [k, [...v]])),
         settings: { regime: ctx.settings.regime, dailyHours: ctx.settings.dailyHours },
+        off: await offList(q, monday, addDays(monday, 4)),
       };
     });
     res.json(out);

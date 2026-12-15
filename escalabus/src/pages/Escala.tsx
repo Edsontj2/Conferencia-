@@ -9,6 +9,7 @@ import { Empty, Field, fmtDateTime, IssuesPanel, Modal, StatusBadge } from '../c
 import { WhatsAppDialog } from '../components/WhatsAppDialog';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/PageHeader';
+import { OffPanel } from '../components/OffPanel';
 import { nameEditor } from './Semana';
 import { buildPdf, pdfFileName } from '../pdf';
 import { downloadBlob, renderSheetsPng, type ImageSheet } from '../lib/scheduleImage';
@@ -373,6 +374,7 @@ export function EscalaPage() {
         clique com o botão direito para inserir/excluir linhas ou ordenar. Os nomes, linhas e carros precisam existir no cadastro.
         Cores: <span className="wk-legend bad">erro</span> <span className="wk-legend warn">aviso</span> <span className="wk-legend vac">vaga vazia</span>
       </p>
+      {data?.off && <OffPanel off={data.off} dates={dates} day={activeDay} />}
       <IssuesPanel issues={issues} />
       {serverIssues && hasErrors(serverIssues) && <IssuesPanel title="Validação do servidor" issues={serverIssues.filter((i) => i.severity !== 'warning')} />}
 

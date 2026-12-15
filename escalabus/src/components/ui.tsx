@@ -45,7 +45,10 @@ export function ActiveBadge({ active }: { active: boolean }) {
 
 export function IssuesPanel({ issues, title = 'Pendências' }: { issues: Issue[]; title?: string }) {
   if (!issues.length) return null;
-  const uniq = (xs: Issue[]) => xs.filter((x, i) => xs.findIndex((y) => y.message === x.message) === i);
+  // sem repetidos e em ordem alfabética pelo nome (ignora o começo "Sábado 11:00–18:53 linha 141.1:" dos avisos do fim de semana)
+  const key = (m: string) => m.replace(/^(?:seg|ter|qua|qui|sex|s[áa]b|dom)\S*\s.*?:\s+/i, '');
+  const uniq = (xs: Issue[]) => xs.filter((x, i) => xs.findIndex((y) => y.message === x.message) === i)
+    .sort((a, b) => key(a.message).localeCompare(key(b.message), 'pt-BR', { sensitivity: 'base', numeric: true }));
   const errors = uniq(issues.filter((i) => i.severity === 'error'));
   const incomplete = uniq(issues.filter((i) => i.severity === 'incomplete'));
   const warnings = uniq(issues.filter((i) => i.severity === 'warning'));
