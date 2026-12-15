@@ -19,6 +19,7 @@ import type { Bus, Entry, Issue, Line, Person, Schedule } from '../../shared/typ
 import { buildContextMaps, canConfirm, hasErrors, validateSchedule, type RuleContext } from '../../shared/rules';
 import { compareEntries, newId } from '../../shared/generator';
 import { indexOccurrences } from '../../shared/occurrences';
+import { setRotationPlan } from '../../shared/week';
 import { addDays, dayLabel, fmtDate, fmtHours, isSaturday, isValidDate, nextSaturday, serviceMinutes, sundayOf, todayLocal, weekendSaturdayOf } from '../../shared/time';
 
 interface Working { entries: Entry[]; dirty: boolean; fromProposal: boolean }
@@ -144,6 +145,8 @@ export function EscalaPage() {
   const schedule: Schedule | null = data?.schedule ?? null;
   const ctx: RuleContext | null = useMemo(() => {
     if (!catalog || !data) return null;
+    // folgas do rodízio 5x2 calculadas no servidor (pela necessidade de cada dia)
+    if (data.context.rotation) setRotationPlan(addDays(saturday, -5), new Map(Object.entries(data.context.rotation).map(([k, v]) => [Number(k), v])));
     return {
       saturday, ...buildContextMaps(catalog.people, catalog.lines, catalog.buses),
       otherConfirmed: data.context.otherConfirmed, settings: catalog.settings,

@@ -10,6 +10,7 @@ import { openWeek, proposeWeekDays, saveWeek } from './week.js';
 import { nameTokens, tokenMatch } from '../shared/names.js';
 import { addDays, dayLabel, fmtDate, isValidDate, serviceMinutes, todayLocal, weekendSaturdayOf } from '../shared/time.js';
 import { hoursByPerson, mondayOf, quinzenaOn, regimeOff, rotationOffDays } from '../shared/week.js';
+import { ensureRotation } from './rotation.js';
 import { SERVICE_DAY_LABEL, type Person } from '../shared/types.js';
 import { onVacation } from '../shared/occurrences.js';
 
@@ -141,6 +142,7 @@ async function runTool(q: Q, user: string, name: string, args: Record<string, un
   switch (name) {
     case 'buscar_pessoas': {
       const found = findPeople(st.people, str(args.nome)).slice(0, 12);
+      await ensureRotation(q, st.monday);
       return found.length ? found.map((p) => personInfo(p, st.monday)) : { aviso: `Ninguém com "${str(args.nome)}" no cadastro.` };
     }
     case 'escala_da_pessoa': {
@@ -189,6 +191,7 @@ async function runTool(q: Q, user: string, name: string, args: Record<string, un
       const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
       const funcao = str(args.funcao);
       const regime = (await repo.getSettings(q)).regime;
+      await ensureRotation(q, d);
       const free = st.people.filter((p) => p.active && !busy.has(p.id) && !onVacation(p, d) && !regimeOff(p, d, regime) && (!funcao || p.role === funcao));
       free.sort((x, y) => Number(!!y.folguista) - Number(!!x.folguista)); // folguistas primeiro
       return { dia: dia(d), livres: free.length, lista: free.slice(0, MAX_ROWS).map((p) => ({ id: p.id, nome: p.name, funcao: p.role, turno: p.shiftName, folguista: !!p.folguista })) };

@@ -18,7 +18,7 @@ export interface WeekendData {
   schedule: Schedule | null;
   issues: Issue[];
   cancelled: { id: number; cancelReason: string | null; updatedAt: string }[];
-  context: { otherConfirmed: ConfirmedWork[]; historyMissing: HistoryMissing; historyCounts: Record<number, number>; occurrences?: Occurrence[]; weekWork?: Record<string, string[]> };
+  context: { otherConfirmed: ConfirmedWork[]; historyMissing: HistoryMissing; historyCounts: Record<number, number>; occurrences?: Occurrence[]; weekWork?: Record<string, string[]>; rotation?: Record<string, string[]> };
   /** Quem folga em cada dia (sábado e domingo) e por quê. */
   off?: Record<string, OffItem[]>;
 }

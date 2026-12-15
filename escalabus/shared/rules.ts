@@ -204,10 +204,10 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
       const problem = candidateProblem(e, role, p, { settings: { maxServicesPerDay: Infinity, allowOutsideShift: ctx.settings.allowOutsideShift, weekendAlternation: ctx.settings.weekendAlternation }, confirmedIdx, doubles: ctx.occ?.double }, [], { skipCadastro: keep });
       const off = !keep && !ctx.occ?.double.get(pid)?.has(e.date) ? regimeOff(p, e.date, ctx.settings.regime) : null;
       if (off) {
-        issues.push({ code: 'DAY_OFF', severity: hardOff(off, e.date) ? 'error' : 'warning', entryId: e.id, role, message: off === 'fixa'
+        issues.push({ code: 'DAY_OFF', severity: 'error', entryId: e.id, role, message: off === 'fixa'
           ? `${label(e)}: ${p.name} está na folga fixa.`
           : hardOff(off, e.date) ? `${label(e)}: ${p.name} folga neste domingo (domingo sim, domingo não).`
-          : `${label(e)}: ${p.name} trabalha no dia da folga do rodízio 5x2 (a folga passa para outro dia da semana).` });
+          : `${label(e)}: ${p.name} está de folga (rodízio 5x2) neste dia.` });
       }
       if ((ctx.occ?.off.get(pid)?.has(e.date) || onVacation(p, e.date)) && !keep) {
         issues.push({ code: 'ABSENT', severity: 'error', entryId: e.id, role, message: onVacation(p, e.date)
