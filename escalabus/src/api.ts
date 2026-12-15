@@ -69,7 +69,10 @@ async function parse(r: Response) {
   if (!r.ok) {
     const b = body as { error?: string; details?: ApiError['details'] } | null;
     if (r.status === 401) window.dispatchEvent(new Event('eb-unauthorized'));
-    throw new ApiError(r.status, b?.error ?? `Erro ${r.status}`, b?.details);
+    const fallback = r.status === 504 || r.status === 502 || r.status === 503
+      ? 'O servidor demorou demais para responder. Tente de novo em instantes.'
+      : `Erro ${r.status}`;
+    throw new ApiError(r.status, b?.error ?? fallback, b?.details);
   }
   return body;
 }
