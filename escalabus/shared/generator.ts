@@ -79,6 +79,11 @@ export interface GenerateInput {
   seed?: number;
   /** Limite de nós da busca com retrocesso (proteção contra explosão combinatória). */
   nodeBudget?: number;
+  /**
+   * Tempo máximo da busca por função, em ms (padrão 1500). Passou disso, fica com a melhor escala achada até ali —
+   * as vagas que sobrarem são cobertas depois pelo preenchimento final (outro turno, troca de folga, dobra).
+   */
+  timeBudgetMs?: number;
   /** Desliga a heurística de "vaga mais restrita primeiro" (usado em testes do retrocesso). */
   disableMrv?: boolean;
 }
@@ -173,6 +178,7 @@ function solveRole(
 ) {
   const n = entries.length;
   const budget = input.nodeBudget ?? 200_000;
+  const deadline = Date.now() + (input.timeBudgetMs ?? 1500);
   const baseMax = input.settings.maxServicesPerDay;
   const dbl = (pi: number, date: string) => !!input.doubles?.get(pool[pi].id)?.has(date);
   const maxDay = input.doubles?.size ? Math.max(baseMax, 2) : baseMax; // limite superior (emparelhamento)
@@ -241,7 +247,7 @@ function solveRole(
 
   const dfs = (filled: number) => {
     if (stop) return;
-    if (++nodes > budget) { stop = true; aborted = true; return; }
+    if (++nodes > budget || ((nodes & 127) === 0 && Date.now() > deadline)) { stop = true; aborted = true; return; }
     if (remaining.size === 0) {
       if (filled > best) {
         best = filled;

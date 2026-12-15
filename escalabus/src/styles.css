@@ -1104,3 +1104,8 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .esc-tabs a small { font-weight: 500; font-size: .75rem; opacity: .8; }
 .esc-tabs a.on { background: var(--card); color: var(--primary); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
 .esc-tabs a:not(.on):hover { color: var(--text); }
+@media (max-width: 640px) {
+  .esc-tabs { display: flex; width: 100%; }
+  .esc-tabs a { flex: 1; justify-content: center; padding: .5rem .4rem; font-size: .9rem; }
+  .esc-tabs a small { display: none; }
+}
