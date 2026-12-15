@@ -2,12 +2,13 @@ import type { Express, Request } from 'express';
 import { z } from 'zod';
 import type { Database, Mode, Q, Row } from './db.js';
 import { nowIso } from './db.js';
-import { createSchedule, generate as generateWeekend, HttpError, updateSchedule } from './schedules.js';
+import { createSchedule, generate as generateWeekend, HttpError, updateSchedule, vacancyOffKind } from './schedules.js';
+import { indexConfirmed } from '../shared/rules.js';
 import * as repo from './repo.js';
 import { addDays, isValidDate, weekdayOf } from '../shared/time.js';
 import { matchPerson } from '../shared/extras.js';
 import {
-  generateWeek, hardOff, hoursByPerson, mondayOf, newWeekId, rebalanceFullWeek, regimeDays, regimeOff, prevKey, sortWeek, validateWeek, weekCanConfirm, weekSlots, type PreviousMap, type WeekContext,
+  fillVacancies, generateWeek, hoursByPerson, mondayOf, newWeekId, regimeDays, regimeOff, prevKey, sortWeek, validateWeek, weekCanConfirm, weekSlots, type PreviousMap, type WeekContext,
 } from '../shared/week.js';
 import { occurrenceIndex, offList } from './occurrences.js';
 import { mergeOff, onVacation } from '../shared/occurrences.js';
@@ -90,7 +91,7 @@ export async function previousWeek(q: Q, monday: string): Promise<{ monday: stri
 }
 
 /** Monta a semana com as regras: repete a anterior, aplica ocorrências (ausência/sobra), fixações e ausências pontuais. */
-export async function buildWeek(q: Q, monday: string, opts: { pins?: WeekPin[]; exclusions?: Map<number, Set<string>>; slots?: WeekEntry[]; keepAssigned?: boolean; seed?: number; ignoreWeekend?: boolean } = {}) {
+export async function buildWeek(q: Q, monday: string, opts: { pins?: WeekPin[]; exclusions?: Map<number, Set<string>>; slots?: WeekEntry[]; keepAssigned?: boolean; seed?: number; ignoreWeekend?: boolean; fillDays?: Set<string> } = {}) {
   const ctx = await weekContext(q, monday);
   // semana completa: o rascunho do fim de semana vai ser refeito em seguida, então não limita a semana
   if (opts.ignoreWeekend) ctx.weekendWork = new Map();
@@ -101,6 +102,17 @@ export async function buildWeek(q: Q, monday: string, opts: { pins?: WeekPin[]; 
     monday, slots, people: ctx.peopleList, settings: ctx.settings, weekendWork: ctx.weekendWork,
     previous: prev.map, pins: opts.pins, exclusions: occ.off, doubles: occ.double, keepAssigned: opts.keepAssigned, seed: opts.seed,
   });
+  // a escala tem que sair completa: vaga que sobrou vai para outro turno, folga do rodízio trocada ou dobra
+  if (r.unfilled) {
+    const settings = await repo.getSettings(q);
+    const wknd = opts.ignoreWeekend ? null : await repo.openScheduleForWeekend(q, addDays(monday, 5));
+    const mine = new Set<object>(r.entries);
+    fillVacancies({
+      week: r.entries, weekend: wknd?.entries ?? [], people: ctx.peopleList, regime: settings.regime, allowOutsideShift: settings.allowOutsideShift !== false,
+      editable: (e) => mine.has(e) && (!opts.fillDays || opts.fillDays.has(e.date)), offKind: vacancyOffKind(settings, occ), doubles: occ.double,
+    });
+    r.unfilled = r.entries.filter((e) => !opts.fillDays || opts.fillDays.has(e.date)).reduce((t, e) => t + (e.driverId == null ? 1 : 0) + (e.conductorId == null ? 1 : 0), 0);
+  }
   return { ...r, ctx, basedOn: prev.monday };
 }
 
@@ -119,7 +131,7 @@ export async function proposeWeekDays(q: Q, monday: string, days: string[], base
   const fresh = weekSlots(monday, await repo.listServices(q), await repo.listLines(q), await repo.listBuses(q));
   // dia escolhido sem nenhuma linha na escala atual: entra com os serviços cadastrados
   const slots = [...current, ...fresh.filter((e) => sel.has(e.date) && !current.some((c) => c.date === e.date))];
-  const r = await buildWeek(q, monday, { slots, keepAssigned: true, seed });
+  const r = await buildWeek(q, monday, { slots, keepAssigned: true, seed, fillDays: sel });
   const before = new Map(current.map((e) => [e.id, e]));
   const picked = r.entries.filter((e) => sel.has(e.date));
   const entries = sortWeek([...current.filter((e) => !sel.has(e.date)), ...picked]);
@@ -162,13 +174,11 @@ export async function generateFullWeek(q: Q, user: string, monday: string, seed?
   if (week && (week.unfilled || (weekendOpen && w.unfilled.length))) {
     const people = await repo.listPeople(q);
     const occ = await occurrenceIndex(q, monday, addDays(monday, 6));
-    const n = rebalanceFullWeek({
-      week: week.entries, weekend: w.entries, people, regime: settings.regime, allowOutsideShift: !!settings.allowOutsideShift, fillWeekend: weekendOpen,
-      offKind: (p, d) => {
-        if (occ.off.get(p.id)?.has(d) || onVacation(p, d)) return 'dura';
-        const r = regimeOff(p, d, settings.regime);
-        return hardOff(r, d) ? 'dura' : r ? 'rodizio' : null;
-      },
+    const other = await repo.confirmedWorkBetween(q, addDays(saturday, -7), addDays(saturday, 8), w.existing?.id ?? null);
+    const n = fillVacancies({
+      week: week.entries, weekend: w.entries, people, regime: settings.regime, allowOutsideShift: settings.allowOutsideShift !== false,
+      editable: weekendOpen ? undefined : (e) => week!.entries.includes(e as WeekEntry),
+      offKind: vacancyOffKind(settings, occ, indexConfirmed(other)), doubles: occ.double,
     });
     if (n) {
       await saveWeek(q, user, { monday, entries: week.entries, id: weekId, source: 'automatico', notes: existing?.notes ?? null });

@@ -10,9 +10,10 @@ import { WhatsAppDialog } from '../components/WhatsAppDialog';
 import { Icon } from '../components/Icons';
 import { PageHeader } from '../components/PageHeader';
 import { OffPanel } from '../components/OffPanel';
+import { EscalaTabs } from '../components/EscalaTabs';
 import { nameEditor } from './Semana';
 import { buildPdf, pdfFileName } from '../pdf';
-import { downloadBlob, renderSheetsPng, type ImageSheet } from '../lib/scheduleImage';
+import { downloadBlob, offForImage, renderSheetsPng, type ImageSheet } from '../lib/scheduleImage';
 import type { GenerateResponse, WeekendData } from '../types';
 import type { Bus, Entry, Issue, Line, Person, Schedule } from '../../shared/types';
 import { buildContextMaps, canConfirm, hasErrors, validateSchedule, type RuleContext } from '../../shared/rules';
@@ -215,28 +216,23 @@ export function EscalaPage() {
     setProposal(null);
   };
 
-  const fromTemplates = () => {
-    const lines = new Map(catalog.lines.map((l) => [l.id, l]));
-    const buses = new Map(catalog.buses.map((b) => [b.id, b]));
-    replace(catalog.services.filter((s) => s.active && (s.weekday === 0 || s.weekday === 6) && lines.get(s.lineId)?.active && (s.busId == null || buses.get(s.busId)?.active)).map((s) => {
-      const bus = s.busId == null ? undefined : buses.get(s.busId);
-      const l = lines.get(s.lineId)!;
-      return {
-        id: newId(), date: s.weekday === 6 ? sat : sun, serviceId: s.id, lineId: l.id, lineCode: l.code, lineDescription: l.description,
-        busId: s.busId, busFleet: bus?.fleetNumber ?? '', busPlate: bus?.plate ?? '', startTime: s.startTime, endTime: s.endTime,
-        shiftName: s.shiftName, driverId: null, driverName: '', conductorId: null, conductorName: '',
-      };
-    }));
-  };
-
+  /** Gera a escala inteira (segunda a domingo) e salva as duas partes como rascunho. */
   const generate = () => {
-    if (working?.dirty && !confirm('Descartar as alterações e sortear uma nova proposta?')) return;
-    void run('Montando a escala…', async () => {
-      const r = await send<GenerateResponse>('POST', '/api/schedules/generate', { saturday });
-      setProposal(r); setWorking(null); setRev((x) => x + 1);
-      if (r.entries.length === 0) toast('Nenhum serviço ativo cadastrado para este fim de semana.', 'err');
-      else if (r.basedOn) toast(`Partiu da escala de ${fmtDate(r.basedOn)}: ${r.kept ?? 0} vaga(s) repetidas${r.changed ? `, ${r.changed} mudaram por regra (folga, ausência, sobra, turno)` : ''}. Revise e salve.`);
-      else toast(r.unfilled.length ? `${r.unfilled.length} vaga(s) sem gente disponível.` : 'Todas as vagas preenchidas. Revise e salve.');
+    if ((pending || schedule) && !confirm('Gerar a escala de segunda a domingo substitui o rascunho da semana e o deste fim de semana (as alterações não salvas serão perdidas). Escalas confirmadas não são alteradas. Continuar?')) return;
+    const monday = addDays(saturday, -5);
+    void run('Montando segunda a domingo…', async () => {
+      const r = await send<{ notes: string[]; week: { unfilled: number } | null; weekend: { entries: number; unfilled: number } | null; limit: number; regime: string; people: number; full: number; over: number }>(
+        'POST', '/api/week/full', { monday, seed: Date.now() % 2147483647 });
+      setWorking(null); setProposal(null); setUnlocked(false);
+      await load(saturday);
+      window.dispatchEvent(new CustomEvent('escalabus:week-changed', { detail: { monday } }));
+      const vac = (r.week?.unfilled ?? 0) + (r.weekend?.unfilled ?? 0);
+      toast([
+        `Escala de segunda a domingo salva como rascunho (${r.regime}).`,
+        `${r.people} pessoa(s) escalada(s), ${r.full} com ${r.limit} dias${r.over ? `, ${r.over} acima do limite` : ''}.`,
+        vac ? `${vac} vaga(s) sem gente disponível.` : 'Todas as vagas preenchidas.',
+        ...r.notes,
+      ].join(' '), r.over || r.notes.some((n) => n.includes('não foi salvo')) ? 'err' : undefined);
     });
   };
 
@@ -298,6 +294,7 @@ export function EscalaPage() {
         seq: String(k + 1), bus: e.busFleet, start: e.startTime, line: e.lineCode, end: e.endTime, hours: hoursOf(e.startTime, e.endTime),
         driver: e.driverName, conductor: e.conductorName, mark: !e.driverName || !e.conductorName ? 'vacancy' : undefined,
       })),
+      off: offForImage(shown.filter((e) => e.date === date), catalog.people, data?.off?.[date]),
     };
   });
   const image = (which: 'day' | 'weekend') => run('Gerando imagem…', async () => {
@@ -314,12 +311,13 @@ export function EscalaPage() {
 
   return (
     <div className="semana escala">
-      <PageHeader title="Escala do fim de semana" subtitle={`Sábado ${fmtDate(sat)} e domingo ${fmtDate(sun)} · ${satN} serviços no sábado, ${sunN} no domingo`}
+      <PageHeader title="Escala" subtitle={`Sábado ${fmtDate(sat)} e domingo ${fmtDate(sun)} · ${satN} serviços no sábado, ${sunN} no domingo`}
         right={<>
           <button className="btn" onClick={() => goTo(addDays(sat, -7))} title="Fim de semana anterior"><Icon.chevronLeft /></button>
           <input type="date" className="week-pick" value={sat} onChange={(e) => onDate(e.target.value)} aria-label="Escolher sábado" />
           <button className="btn" onClick={() => goTo(addDays(sat, 7))} title="Próximo fim de semana"><Icon.chevronRight /></button>
         </>} />
+      <EscalaTabs monday={addDays(sat, -5)} active="fds" onLeave={confirmLeave} />
 
       <div className="wk-bar no-print">
         <div className="wk-status">
@@ -331,9 +329,8 @@ export function EscalaPage() {
           {busy && <span className="muted small">{busy}</span>}
         </div>
         <div className="wk-actions">
-          <button className="btn" disabled={!online || !!busy || st === 'confirmada'} onClick={generate}
-            title={st === 'confirmada' ? 'Escala já confirmada: use "Editar escala confirmada"' : ''}><Icon.shuffle /> Gerar automaticamente</button>
-          {!schedule && !pending && online && <button className="btn" onClick={fromTemplates}>Montar com os serviços cadastrados</button>}
+          <button className="btn btn-primary" disabled={!online || !!busy || st === 'confirmada'} onClick={generate}
+            title={st === 'confirmada' ? 'Escala já confirmada: use "Editar escala confirmada"' : 'Gera e salva a escala de segunda a domingo, respeitando o regime'}><Icon.shuffle /> Gerar escala</button>
           <button className="btn" disabled={!editable || !shown.length || !!busy} onClick={clearPeople}><Icon.trash /> Limpar pessoas</button>
           <button className="btn" disabled={!shown.length || !!busy} onClick={() => void image('day')}><Icon.image /> Imagem do dia</button>
           <button className="btn" disabled={!shown.length || !!busy} onClick={exportPdf}><Icon.pdf /> PDF</button>
@@ -363,7 +360,7 @@ export function EscalaPage() {
 
       {data && !shown.length && !busy && (
         <div className="empty">
-          Ainda não há escala deste fim de semana. Use <b>Gerar automaticamente</b>, <b>Montar com os serviços cadastrados</b> ou digite/cole direto na planilha abaixo.
+          Ainda não há escala deste fim de semana. Use <b>Gerar escala</b> (monta de segunda a domingo) ou digite/cole direto na planilha abaixo.
         </div>
       )}
       {data && (

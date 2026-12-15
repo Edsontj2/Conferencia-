@@ -3,7 +3,7 @@
  * faixa amarela com o título e tabela SEQ | CARRO | HORA | LINHA | REND. | JORNADA | MOTORISTA | COBRADOR.
  */
 export interface ImageRow { seq: string; bus: string; start: string; line: string; end: string; hours: string; driver: string; conductor: string; mark?: 'pinned' | 'vacancy' }
-export interface ImageSheet { title: string; subtitle?: string; rows: ImageRow[] }
+export interface ImageSheet { title: string; subtitle?: string; rows: ImageRow[]; /** Quem folga no dia (por função), abaixo da tabela. */ off?: { label: string; names: string[] }[] }
 
 const COLS: { key: keyof ImageRow; label: string; w: number; align?: CanvasTextAlign }[] = [
   { key: 'seq', label: 'SEQ', w: 52, align: 'center' },
@@ -20,6 +20,26 @@ const PAD = 24;
 const ROW_H = 30;
 const HEAD_H = 46;
 const COLHEAD_H = 30;
+const OFF_LINE = 19;
+const OFF_FONT = '13px Arial, Helvetica, sans-serif';
+
+/** Linhas de texto do quadro "Quem folga", quebradas na largura da folha. */
+function offLines(ctx: CanvasRenderingContext2D, s: ImageSheet): { bold: string; text: string }[] {
+  const out: { bold: string; text: string }[] = [];
+  ctx.font = OFF_FONT;
+  for (const g of s.off ?? []) {
+    const head = `${g.label}: `;
+    let cur = ''; let first = true;
+    const room = () => W - 24 - (first ? ctx.measureText(head).width + 10 : 0);
+    for (const n of g.names.length ? g.names : ['ninguém']) {
+      const next = cur ? `${cur}, ${n}` : n;
+      if (cur && ctx.measureText(next).width > room()) { out.push({ bold: first ? head : '', text: `${cur},` }); first = false; cur = n; } else cur = next;
+    }
+    out.push({ bold: first ? head : '', text: cur });
+  }
+  return out;
+}
+const offHeight = (ctx: CanvasRenderingContext2D, s: ImageSheet) => (s.off?.length ? 30 + offLines(ctx, s).length * OFF_LINE + 8 : 0);
 
 function drawSheet(ctx: CanvasRenderingContext2D, s: ImageSheet, top: number): number {
   let y = top;
@@ -58,12 +78,29 @@ function drawSheet(ctx: CanvasRenderingContext2D, s: ImageSheet, top: number): n
     y += ROW_H;
   });
   ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 1.5; ctx.strokeRect(PAD, top, W, y - top);
+  if (s.off?.length) {
+    const lines = offLines(ctx, s);
+    const h = 30 + lines.length * OFF_LINE + 8;
+    ctx.fillStyle = '#eef2ff'; ctx.fillRect(PAD, y, W, h);
+    ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 1.5; ctx.strokeRect(PAD, y, W, h);
+    ctx.fillStyle = '#1e3a8a'; ctx.font = 'bold 14px Arial, Helvetica, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText('QUEM FOLGA', PAD + 12, y + 16);
+    let ly = y + 30 + OFF_LINE / 2;
+    for (const l of lines) {
+      let lx = PAD + 12;
+      if (l.bold) { ctx.font = 'bold ' + OFF_FONT; ctx.fillStyle = '#111827'; ctx.fillText(l.bold, lx, ly); lx += ctx.measureText(l.bold).width + 10; }
+      ctx.font = OFF_FONT; ctx.fillStyle = '#111827'; ctx.fillText(l.text, lx, ly);
+      ly += OFF_LINE;
+    }
+    y += h;
+  }
   return y;
 }
 
 /** Uma ou várias folhas empilhadas numa única imagem. */
 export async function renderSheetsPng(sheets: ImageSheet[], footer?: string): Promise<Blob> {
-  const height = sheets.reduce((t, s) => t + HEAD_H + COLHEAD_H + Math.max(1, s.rows.length) * ROW_H + 28, 0) + PAD * 2 + (footer ? 20 : 0);
+  const measure = document.createElement('canvas').getContext('2d')!;
+  const height = sheets.reduce((t, s) => t + HEAD_H + COLHEAD_H + Math.max(1, s.rows.length) * ROW_H + offHeight(measure, s) + 28, 0) + PAD * 2 + (footer ? 20 : 0);
   const scale = 2;
   const canvas = document.createElement('canvas');
   canvas.width = (W + PAD * 2) * scale; canvas.height = height * scale;
@@ -84,4 +121,29 @@ export function downloadBlob(blob: Blob, name: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
+const OFF_NOTE: Record<string, string> = { ferias: 'férias', ausencia: 'falta', sobra: 'sobra' };
+/**
+ * "Quem folga" de um dia para a imagem: todo motorista e cobrador ativo que não está na escala do dia,
+ * com o motivo quando é férias, falta ou sobra (quem está escalado não aparece, mesmo que fosse o dia da folga do rodízio).
+ */
+export function offForImage(
+  dayRows: { driverName: string; conductorName: string; driverId?: number | null; conductorId?: number | null }[],
+  people: { id: number; name: string; role: string; active: boolean }[],
+  off: { id: number; reason: string }[] = [],
+): { label: string; names: string[] }[] {
+  const ids = new Set<number>(); const names = new Set<string>();
+  for (const r of dayRows) {
+    for (const id of [r.driverId, r.conductorId]) if (id != null) ids.add(id);
+    for (const n of [r.driverName, r.conductorName]) if (n) names.add(n.trim().toUpperCase());
+  }
+  const why = new Map(off.map((o) => [o.id, o.reason]));
+  const group = (role: string, label: string) => ({
+    label,
+    names: people.filter((p) => p.active && p.role === role && !ids.has(p.id) && !names.has(p.name.trim().toUpperCase()))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }))
+      .map((p) => (OFF_NOTE[why.get(p.id) ?? ''] ? `${p.name} (${OFF_NOTE[why.get(p.id)!]})` : p.name)),
+  });
+  return [group('motorista', 'MOTORISTAS'), group('cobrador', 'COBRADORES')];
 }

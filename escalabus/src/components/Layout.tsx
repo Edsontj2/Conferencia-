@@ -13,11 +13,10 @@ import { BusForm, LineForm } from '../pages/Linhas';
 import { blankService, ServiceForm } from '../pages/Servicos';
 import { OccurrenceForm } from '../pages/Ocorrencias';
 
-interface NavItem { to: string; label: string; icon: () => ReactNode; end?: boolean; group?: string }
+interface NavItem { to: string; label: string; icon: () => ReactNode; end?: boolean; group?: string; /** outras rotas que acendem o item */ also?: string[] }
 const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: Icon.home, end: true, group: 'Escalas' },
-  { to: '/semana', label: 'Escala da semana', icon: Icon.calendar, group: 'Escalas' },
-  { to: '/escala', label: 'Fim de semana', icon: Icon.weekend, group: 'Escalas' },
+  { to: '/semana', label: 'Escala', icon: Icon.calendar, group: 'Escalas', also: ['/escala'] },
   { to: '/ocorrencias', label: 'Faltas e sobras', icon: Icon.swap, group: 'Escalas' },
   { to: '/importadas', label: 'Escalas importadas', icon: Icon.upload, group: 'Escalas' },
   { to: '/pessoas', label: 'Pessoas', icon: Icon.people, group: 'Cadastros' },
@@ -29,11 +28,11 @@ const NAV: NavItem[] = [
   { to: '/configuracoes', label: 'Configurações', icon: Icon.settings, group: 'Sistema' },
 ];
 const GROUPS = ['Escalas', 'Cadastros', 'Sistema'];
-const SEARCH_PAGES: SearchPage[] = [...NAV, { to: '/manual/index.html', label: 'Manual', icon: Icon.book, external: true }];
+const SEARCH_PAGES: SearchPage[] = [...NAV, { to: '/escala', label: 'Escala do fim de semana', icon: Icon.weekend }, { to: '/manual/index.html', label: 'Manual', icon: Icon.book, external: true }];
 
 const TABS: NavItem[] = [
   { to: '/', label: 'Início', icon: Icon.home, end: true },
-  { to: '/semana', label: 'Semana', icon: Icon.calendar },
+  { to: '/semana', label: 'Escala', icon: Icon.calendar, also: ['/escala'] },
   { to: '/pessoas', label: 'Pessoas', icon: Icon.people },
 ];
 
@@ -80,7 +79,7 @@ export function Layout() {
             <div key={g} className="nv-group">
               <div className="nv-title"><span>{g}</span></div>
               {NAV.filter((n) => n.group === g).map((n) => (
-                <NavLink key={n.to} to={n.to} end={n.end} title={n.label} className={({ isActive }) => `nv-link ${isActive ? 'active' : ''}`}>
+                <NavLink key={n.to} to={n.to} end={n.end} title={n.label} className={({ isActive }) => `nv-link ${isActive || n.also?.includes(loc.pathname) ? 'active' : ''}`}>
                   <span className="nv-ico"><n.icon /></span><span className="nv-label">{n.label}</span>
                 </NavLink>
               ))}
@@ -150,7 +149,7 @@ export function Layout() {
 
       <nav className="tabbar no-print" aria-label="Navegação rápida">
         {TABS.slice(0, 2).map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `tab ${isActive ? 'active' : ''}`}><n.icon /><span>{n.label}</span></NavLink>
+          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `tab ${isActive || n.also?.includes(loc.pathname) ? 'active' : ''}`}><n.icon /><span>{n.label}</span></NavLink>
         ))}
         <button className={`tab-fab ${add ? 'active' : ''}`} onClick={() => setAdd(true)} aria-label="Cadastrar"><Icon.plus /></button>
         {TABS.slice(2).map((n) => (

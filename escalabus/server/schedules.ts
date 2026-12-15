@@ -1,13 +1,29 @@
 import type { Q } from './db.js';
 import { nowIso } from './db.js';
 import * as repo from './repo.js';
-import { buildContextMaps, candidateProblem, canConfirm, hasErrors, indexConfirmed, isOutsideShift, validateSchedule, type RuleContext } from '../shared/rules.js';
+import { buildContextMaps, candidateProblem, canConfirm, hasErrors, indexConfirmed, isOutsideShift, validateSchedule, weeklyConflict, type RuleContext } from '../shared/rules.js';
 import { listOccurrences, occurrenceIndex, offList } from './occurrences.js';
 import { buildSlotsFromServices, compareEntries, generateSchedule } from '../shared/generator.js';
-import { regimeDays, regimeOff } from '../shared/week.js';
+import { fillVacancies, hardOff, regimeDays, regimeOff } from '../shared/week.js';
+import { onVacation } from '../shared/occurrences.js';
 import { diffEntries } from '../shared/diff.js';
 import { absInterval, addDays, isSaturday, isValidHM, overlaps, sundayOf, weekdayOf } from '../shared/time.js';
-import type { AssignRole, Entry, Issue, Schedule } from '../shared/types.js';
+import type { AssignRole, Entry, Issue, OccurrenceIndex, Person, Schedule, Settings } from '../shared/types.js';
+
+/**
+ * Folgas para o preenchimento final das vagas: 'dura' (falta, férias, folga fixa, domingo do rodízio e, com
+ * `confirmed`, a alternância de sábado/domingo) ou 'rodizio' (folga sorteada do 5x2, pode mudar de dia).
+ */
+export function vacancyOffKind(settings: Pick<Settings, 'regime' | 'weekendAlternation'>, occ: OccurrenceIndex | undefined, confirmed?: Map<number, Set<string>>) {
+  return (p: Person, d: string): 'dura' | 'rodizio' | null => {
+    if (occ?.off.get(p.id)?.has(d) || onVacation(p, d)) return 'dura';
+    if (occ?.double.get(p.id)?.has(d)) return null;
+    const wd = weekdayOf(d);
+    if (confirmed && settings.weekendAlternation !== false && (wd === 6 || wd === 0) && weeklyConflict(p.id, d, confirmed)) return 'dura';
+    const r = regimeOff(p, d, settings.regime);
+    return hardOff(r, d) ? 'dura' : r ? 'rodizio' : null;
+  };
+}
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public details?: unknown) { super(message); }
@@ -192,9 +208,20 @@ export async function generate(q: Q, saturday: string, seed?: number) {
     settings: ctx.settings, historyCounts: await repo.historyCounts(q), seed,
     keepAssigned: true, exclusions: ctx.occ?.off, doubles: ctx.occ?.double, weekWork: ctx.weekWork,
   });
+  // vaga que sobrou: preenche com outro turno, folga do rodízio trocada ou dobra (a semana não é mexida)
+  let unfilled = r.unfilled;
+  if (unfilled.length) {
+    const weekSlotsOf = [...(ctx.weekWork ?? new Map<number, Set<string>>())].flatMap(([pid, ds]) => [...ds].map((date) => ({
+      date, startTime: '', endTime: '', driverId: pid, driverName: '', conductorId: null, conductorName: '' })));
+    const n = fillVacancies({
+      week: weekSlotsOf, weekend: r.entries, people: [...ctx.people.values()], regime: ctx.settings.regime, allowOutsideShift: ctx.settings.allowOutsideShift !== false,
+      editable: (e) => r.entries.includes(e as Entry), offKind: vacancyOffKind(ctx.settings, ctx.occ, indexConfirmed(ctx.otherConfirmed)), doubles: ctx.occ?.double,
+    });
+    if (n) unfilled = unfilled.filter((u) => { const e = r.entries.find((x) => x.id === u.entryId); return !e || (u.role === 'driver' ? e.driverId : e.conductorId) == null; });
+  }
   const entries = normalizeEntries(r.entries, ctx);
   return {
-    entries, unfilled: r.unfilled, skipped: slots.skipped, exhaustive: r.exhaustive,
+    entries, unfilled, skipped: slots.skipped, exhaustive: r.exhaustive,
     issues: validateSchedule(entries, ctx),
     existing: existing ? { id: existing.id, status: existing.status, version: existing.version } : null,
     basedOn: prev.basedOn, kept: copy.kept, changed: copy.changed,

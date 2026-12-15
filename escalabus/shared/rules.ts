@@ -271,8 +271,8 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
       if (xs.length > limit) {
         for (const x of xs) {
           issues.push({
-            code: 'DAY_LIMIT', severity: 'error', entryId: x.e.id, role: x.role,
-            message: `${name} tem ${xs.length} serviços em ${fmtDate(date)} (limite configurado: ${limit}).`,
+            code: 'DAY_LIMIT', severity: xs.length === 2 ? 'warning' : 'error', entryId: x.e.id, role: x.role,
+            message: xs.length === 2 ? `${name} dobra em ${fmtDate(date)} (2 serviços) para cobrir vaga.` : `${name} tem ${xs.length} serviços em ${fmtDate(date)} (máximo 2).`,
           });
         }
       }

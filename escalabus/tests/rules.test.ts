@@ -115,8 +115,13 @@ describe('sobreposição', () => {
       entry(SAT, '06:00', '10:00', { driverId: 1, conductorId: 2, busId: 1 }),
       entry(SAT, '11:00', '15:00', { driverId: 1, conductorId: 4, busId: 2 }),
     ];
-    expect(codes(e, ctx(P))).toContain('DAY_LIMIT');
+    // 2 serviços no dia = dobra para cobrir vaga: aviso; 3 ou mais: erro
+    expect(codes(e, ctx(P))).not.toContain('DAY_LIMIT');
+    expect(warns(e, ctx(P))).toContain('DAY_LIMIT');
     expect(codes(e, ctx(P, [], { settings: { maxServicesPerDay: 2 } }))).toEqual([]);
+    expect(warns(e, ctx(P, [], { settings: { maxServicesPerDay: 2 } }))).not.toContain('DAY_LIMIT');
+    const three = [...e, entry(SAT, '16:00', '20:00', { driverId: 1, conductorId: 5, busId: 3 })];
+    expect(codes(three, ctx(P, [], { settings: { maxServicesPerDay: 2 } }))).toContain('DAY_LIMIT');
   });
   it('rejeita ônibus em horários sobrepostos, inclusive após a meia-noite', () => {
     const e = [

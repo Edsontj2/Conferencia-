@@ -1097,3 +1097,10 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .off-sobra { background: #fef3c7; color: #92400e; }
 .off-fixa { background: #f1f5f9; color: #475569; }
 .off-rodizio { background: #e0e7ff; color: #3730a3; }
+
+/* Escala num único menu: abas segunda a sexta / sábado e domingo */
+.esc-tabs { display: inline-flex; gap: .25rem; padding: .25rem; margin-bottom: .9rem; background: var(--line-2); border: 1px solid var(--line); border-radius: 12px; max-width: 100%; overflow-x: auto; }
+.esc-tabs a { display: flex; align-items: baseline; gap: .4rem; padding: .45rem .9rem; border-radius: 9px; color: var(--muted); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.esc-tabs a small { font-weight: 500; font-size: .75rem; opacity: .8; }
+.esc-tabs a.on { background: var(--card); color: var(--primary); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
+.esc-tabs a:not(.on):hover { color: var(--text); }
