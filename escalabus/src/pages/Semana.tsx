@@ -196,7 +196,6 @@ export function SemanaPage() {
   const conductors = useMemo(() => people.filter((p) => p.active && p.role === 'cobrador').map((p) => p.name).sort(), [people]);
   const errors = issues.filter((i) => i.severity === 'error').length;
   const vacancies = issues.filter((i) => i.code === 'VACANCY').length;
-  const overtime = issues.filter((i) => i.code === 'OVERTIME').length;
   const status = schedule?.status;
   const goWeek = (d: number) => {
     if (dirty && !confirm('Sair sem salvar as alterações?')) return;
@@ -237,7 +236,6 @@ export function SemanaPage() {
         <div><strong>{entries.length}</strong><span>serviços</span></div>
         <div className={vacancies ? 'warn' : ''}><strong>{vacancies}</strong><span>vagas vazias</span></div>
         <div className={errors ? 'bad' : ''}><strong>{errors}</strong><span>erros</span></div>
-        <div><strong>{overtime}</strong><span>pessoas com hora extra</span></div>
       </div>
 
       {data && !entries.length && !busy && (
