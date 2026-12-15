@@ -97,11 +97,41 @@ function drawSheet(ctx: CanvasRenderingContext2D, s: ImageSheet, top: number): n
   return y;
 }
 
+/*
+ * Limite de tamanho do desenho no navegador: o Safari do iPhone recusa canvas acima de ~16,7 milhões de pixels
+ * (e de ~16 mil pixels de lado). A resolução se ajusta para caber; abaixo de MIN_SCALE o texto fica ruim.
+ */
+const MAX_AREA = 16_000_000;
+const MAX_SIDE = 16_000;
+const MIN_SCALE = 1;
+function sheetsHeight(sheets: ImageSheet[], footer?: string) {
+  const measure = document.createElement('canvas').getContext('2d')!;
+  return sheets.reduce((t, s) => t + HEAD_H + COLHEAD_H + Math.max(1, s.rows.length) * ROW_H + offHeight(measure, s) + 28, 0) + PAD * 2 + (footer ? 20 : 0);
+}
+function imageScale(height: number) {
+  const width = W + PAD * 2;
+  return Math.min(2, Math.sqrt(MAX_AREA / (width * height)), MAX_SIDE / height, MAX_SIDE / width);
+}
+/** As folhas cabem numa imagem só com boa resolução? (senão, uma imagem por folha) */
+export const fitsOneImage = (sheets: ImageSheet[], footer?: string) => imageScale(sheetsHeight(sheets, footer)) >= MIN_SCALE;
+
+/**
+ * Entrega várias imagens: no celular abre o compartilhar (salvar nas fotos, WhatsApp…) com todas de uma vez;
+ * se não der, baixa uma por uma.
+ */
+export async function deliverImages(items: { blob: Blob; name: string }[]) {
+  const files = items.map((x) => new File([x.blob], x.name, { type: 'image/png' }));
+  const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
+  if (nav.share && nav.canShare?.({ files })) {
+    try { await nav.share({ files }); return; } catch (e) { if ((e as Error).name === 'AbortError') return; }
+  }
+  for (const x of items) { downloadBlob(x.blob, x.name); await new Promise((r) => setTimeout(r, 400)); }
+}
+
 /** Uma ou várias folhas empilhadas numa única imagem. */
 export async function renderSheetsPng(sheets: ImageSheet[], footer?: string): Promise<Blob> {
-  const measure = document.createElement('canvas').getContext('2d')!;
-  const height = sheets.reduce((t, s) => t + HEAD_H + COLHEAD_H + Math.max(1, s.rows.length) * ROW_H + offHeight(measure, s) + 28, 0) + PAD * 2 + (footer ? 20 : 0);
-  const scale = 2;
+  const height = sheetsHeight(sheets, footer);
+  const scale = imageScale(height);
   const canvas = document.createElement('canvas');
   canvas.width = (W + PAD * 2) * scale; canvas.height = height * scale;
   const ctx = canvas.getContext('2d')!;
