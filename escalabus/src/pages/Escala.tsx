@@ -148,6 +148,7 @@ export function EscalaPage() {
       otherConfirmed: data.context.otherConfirmed, settings: catalog.settings,
       baseline: schedule?.entries, historyMissing: data.context.historyMissing,
       occ: indexOccurrences(data.context.occurrences ?? [], saturday, sundayOf(saturday)),
+      weekWork: new Map(Object.entries(data.context.weekWork ?? {}).map(([k, v]) => [Number(k), new Set(v)])),
     };
   }, [catalog, data, saturday, schedule]);
 

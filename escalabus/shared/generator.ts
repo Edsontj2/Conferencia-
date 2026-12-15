@@ -1,4 +1,4 @@
-import { regimeOff } from './week.js';
+import { regimeDays, regimeOff } from './week.js';
 import { candidateProblem, entryInterval, entryTimesValid, indexConfirmed, isOutsideShift, ROLE_TEXT, type ProblemCode } from './rules.js';
 import { addDays, dayLabel, fmtDate, isSaturday, overlaps, sundayOf, weekdayOf } from './time.js';
 import type { AssignRole, Bus, ConfirmedWork, Entry, Line, Person, Service, Settings } from './types.js';
@@ -74,6 +74,8 @@ export interface GenerateInput {
   doubles?: Map<number, Set<string>>;
   /** Participações confirmadas no histórico por pessoa (prioriza quem tem menos). */
   historyCounts: Record<number, number>;
+  /** Pessoa -> dias trabalhados de segunda a sexta (escala da semana), para o limite do regime (5x2/6x1). */
+  weekWork?: Map<number, Set<string>>;
   seed?: number;
   /** Limite de nós da busca com retrocesso (proteção contra explosão combinatória). */
   nodeBudget?: number;
@@ -164,6 +166,8 @@ function solveRole(
       if (input.exclusions?.get(p.id)?.has(e.date)) return;
       // folga fixa do cadastro ou rodízio 5x2 — quem dobra (sobra) no dia não perde a dobra
       if (!input.doubles?.get(p.id)?.has(e.date) && regimeOff(p, e.date, input.settings.regime)) return;
+      // regime: quem já completou os dias da semana (ex.: 5 no 5x2) não entra no fim de semana
+      if ((input.weekWork?.get(p.id)?.size ?? 0) >= regimeDays(input.settings.regime)) return;
       if (!candidateProblem(e, role, p, { settings: input.settings, confirmedIdx, doubles: input.doubles }, [])) res.push(pi);
     });
     return res;
@@ -180,6 +184,12 @@ function solveRole(
   const load = pool.map((p) => input.historyCounts[p.id] ?? 0);
 
   const compatible = (pi: number, i: number): boolean => {
+    // regime: dias da semana + dias do fim de semana não passam do limite (5 no 5x2, 6 no 6x1)
+    const wk = input.weekWork?.get(pool[pi].id)?.size ?? 0;
+    if (wk) {
+      const days = new Set(personSlots[pi].map((j) => entries[j].date)); days.add(entries[i].date);
+      if (wk + days.size > regimeDays(input.settings.regime)) return false;
+    }
     let sameDay = 0;
     for (const j of personSlots[pi]) {
       if (entries[j].date === entries[i].date) sameDay++;
@@ -239,7 +249,9 @@ function solveRole(
     const sob = (pi: number) => (dbl(pi, day) ? 0 : 1);
     // Ordem: quem dobra (sobra) no dia, depois as pessoas normais e, por último, o folguista.
     const fol = (pi: number) => (pool[pi].folguista ? 1 : 0);
-    pickOptions.sort((a, b) => sob(a) - sob(b) || fol(a) - fol(b) || outside(a, pick) - outside(b, pick) || load[a] - load[b] || rank.get(pool[a].id)! - rank.get(pool[b].id)!);
+    // Depois, quem já trabalha na semana e ainda não completou os dias do regime (completa os 5 do 5x2).
+    const wk = (pi: number) => input.weekWork?.get(pool[pi].id)?.size ?? 0;
+    pickOptions.sort((a, b) => sob(a) - sob(b) || fol(a) - fol(b) || outside(a, pick) - outside(b, pick) || wk(b) - wk(a) || load[a] - load[b] || rank.get(pool[a].id)! - rank.get(pool[b].id)!);
     for (const pi of pickOptions) {
       assign[pick] = pi;
       personSlots[pi].push(pick);
