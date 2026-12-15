@@ -33,11 +33,15 @@ export const weekDates = (monday: string) => [0, 1, 2, 3, 4].map((i) => addDays(
  * Folgas do rodízio 5x2 para quem não tem folga fixa no cadastro: 2 dias da semana (segunda a domingo)
  * sorteados por pessoa e semana — não precisam ser seguidos. O sorteio é estável (mesma pessoa e mesma semana
  * dão sempre os mesmos dias), para a escala da semana e a do fim de semana enxergarem as mesmas folgas.
+ * Descanso no domingo: pelo menos 1 a cada 4 semanas (regra do repouso para atividades fora do comércio) —
+ * na semana da vez a pessoa folga no domingo + 1 dia sorteado de segunda a sábado.
  */
 export function rotationOffDays(personId: number, monday: string): string[] {
   let h = 2166136261;
   for (const ch of `${personId}|${monday}`) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
   const next = () => { h = (Math.imul(h ^ (h >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return h / 4294967296; };
+  const week = Math.round((Date.parse(`${monday}T12:00:00Z`) - Date.parse('2026-01-05T12:00:00Z')) / (7 * 86_400_000));
+  if ((((week + personId) % 4) + 4) % 4 === 0) return [addDays(monday, Math.floor(next() * 6)), addDays(monday, 6)];
   const a = Math.floor(next() * 7);
   let b = Math.floor(next() * 6);
   if (b >= a) b++;
