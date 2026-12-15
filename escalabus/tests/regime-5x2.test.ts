@@ -20,6 +20,13 @@ describe('rodízio 5x2 (sem folga fixa)', () => {
     for (const n of byDay.values()) expect(n).toBeGreaterThan(120); // ~200 por dia: bem distribuído
     const weeks = new Set(['2026-12-07', '2026-12-14', '2026-12-21', '2026-12-28'].map((m) => rotationOffDays(7, m).map((d) => new Date(`${d}T12:00:00Z`).getUTCDay()).join()));
     expect(weeks.size).toBeGreaterThan(1);
+    // domingo de folga pelo menos 1 vez a cada 4 semanas, para todo mundo
+    const mondays = Array.from({ length: 12 }, (_, k) => new Date(Date.parse('2026-11-02T12:00:00Z') + k * 7 * 86_400_000).toISOString().slice(0, 10));
+    for (let id = 1; id <= 300; id++) {
+      const sundays = mondays.map((m) => rotationOffDays(id, m).some((d) => new Date(`${d}T12:00:00Z`).getUTCDay() === 0));
+      for (let k = 0; k + 4 <= sundays.length; k++) expect(sundays.slice(k, k + 4).some(Boolean)).toBe(true);
+      for (const m of mondays) expect(new Set(rotationOffDays(id, m)).size).toBe(2);
+    }
     // folga fixa do cadastro manda; no 6x1 não há rodízio
     expect(regimeOff({ id: 7, daysOff: [0] }, '2026-12-20', '5x2')).toBe('fixa');
     expect(regimeOff({ id: 7, daysOff: [0] }, '2026-12-19', '5x2')).toBeNull();

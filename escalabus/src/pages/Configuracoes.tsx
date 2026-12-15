@@ -372,8 +372,9 @@ function WorkSettings() {
         Sábado sim, sábado não: quem trabalhou num sábado não trabalha no sábado seguinte (idem domingo), e o fim de semana repete o de duas semanas antes. Desligada, repete o fim de semana anterior.
       </label>
       <div className="form-grid two">
-        <Field label="Jornada diária de referência (horas)" hint="Acima disso o sistema conta hora extra.">
-          <input type="number" min={1} max={16} step={0.5} value={f.dailyHours} onChange={(e) => set({ dailyHours: Number(e.target.value) || 6 })} />
+        <Field label="Jornada diária de referência (horas)" hint={<>Acima disso o sistema conta hora extra. = {Math.floor(f.dailyHours)}h{String(Math.round((f.dailyHours % 1) * 60)).padStart(2, '0')} por dia,
+          {' '}{(f.dailyHours * (f.regime === '5x2' ? 5 : 6)).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}h por semana no {f.regime}. Ex.: 36h semanais no 5x2 = 7,2 (7h12).</>}>
+          <input type="number" min={1} max={16} step={0.1} value={f.dailyHours} onChange={(e) => set({ dailyHours: Number(e.target.value) || 6 })} />
         </Field>
       </div>
       <h3 style={{ marginTop: '1rem' }}>Turnos</h3>
