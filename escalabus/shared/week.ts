@@ -29,6 +29,32 @@ export function mondayOf(date: string): string {
 /** Datas de segunda a sexta. */
 export const weekDates = (monday: string) => [0, 1, 2, 3, 4].map((i) => addDays(monday, i));
 
+/**
+ * Folgas do rodízio 5x2 para quem não tem folga fixa no cadastro: 2 dias da semana (segunda a domingo)
+ * sorteados por pessoa e semana — não precisam ser seguidos. O sorteio é estável (mesma pessoa e mesma semana
+ * dão sempre os mesmos dias), para a escala da semana e a do fim de semana enxergarem as mesmas folgas.
+ */
+export function rotationOffDays(personId: number, monday: string): string[] {
+  let h = 2166136261;
+  for (const ch of `${personId}|${monday}`) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  const next = () => { h = (Math.imul(h ^ (h >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return h / 4294967296; };
+  const a = Math.floor(next() * 7);
+  let b = Math.floor(next() * 6);
+  if (b >= a) b++;
+  return [a, b].sort().map((i) => addDays(monday, i));
+}
+
+export type OffKind = 'fixa' | 'rodizio';
+/**
+ * A pessoa folga nesta data pela regra do regime? Folga fixa do cadastro; no 5x2, sem folga fixa,
+ * o rodízio de 2 dias sorteados. (Ausências, sobras e férias ficam em Faltas e sobras / no cadastro.)
+ */
+export function regimeOff(p: Pick<Person, 'id' | 'daysOff'>, date: string, regime: Regime | undefined): OffKind | null {
+  if (p.daysOff?.length) return p.daysOff.includes(weekdayOf(date)) ? 'fixa' : null;
+  if (regime === '5x2' && rotationOffDays(p.id, mondayOf(date)).includes(date)) return 'rodizio';
+  return null;
+}
+
 /** Quinzena vale nesta data? */
 export function quinzenaOn(p: Person, date: string): boolean {
   return !!p.quinzena && (!p.quinzenaUntil || date <= p.quinzenaUntil);
@@ -70,9 +96,10 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
       if (!p) { issues.push({ code: 'UNKNOWN', severity: 'warning', entryId: e.id, role, message: `${name} não está no cadastro de pessoas.` }); continue; }
       if (p.role !== roleNeeded(role)) issues.push({ code: 'ROLE', severity: 'error', entryId: e.id, role, message: `${p.name} é ${p.role} e está como ${WEEK_ROLE[role]} (${label(e.date)} ${e.startTime}).` });
       if (!p.active) issues.push({ code: 'INACTIVE', severity: 'error', entryId: e.id, role, message: `${p.name} está inativo(a).` });
-      const wd = weekdayOf(e.date);
-      if (p.daysOff?.includes(wd)) {
-        issues.push({ code: 'DAY_OFF', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} está na folga fixa (${label(e.date)}).` });
+      const off = regimeOff(p, e.date, ctx.settings.regime);
+      if (off) {
+        issues.push({ code: 'DAY_OFF', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role,
+          message: off === 'fixa' ? `${p.name} está na folga fixa (${label(e.date)}).` : `${p.name} está na folga do rodízio 5x2 (${label(e.date)}); defina folgas fixas no cadastro para mudar.` });
       }
       if (onVacation(p, e.date)) {
         issues.push({ code: 'ABSENT', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} está de férias em ${label(e.date)} (até ${fmtDate(p.feriasAte!)}) e está escalado(a).` });
@@ -130,7 +157,7 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
     // 6x1: quem está na semana trabalha todos os dias úteis, salvo folga fixa ou ocorrência
     if ((ctx.settings.regime ?? '6x1') === '6x1' && days.size < limitDays) {
       const missing = weekDates(ctx.monday).filter((d) => scheduledDates.has(d) && !byDate.has(d)
-        && !p.daysOff?.includes(weekdayOf(d)) && !ctx.occ?.off.get(pid)?.has(d));
+        && !regimeOff(p, d, ctx.settings.regime) && !ctx.occ?.off.get(pid)?.has(d));
       if (missing.length) {
         issues.push({ code: 'MISSING_DAY', severity: 'warning', entryId: list[0].e.id, role: list[0].role,
           message: `${p.name} sem serviço em ${missing.map((d) => dayLabel(d).slice(0, 3).toLowerCase()).join(', ')} (6x1: trabalha todos os dias, salvo folga ou ocorrência).` });
@@ -263,7 +290,7 @@ export function generateWeek(input: WeekGenInput): WeekGenResult {
   /** Pode assumir a vaga? `strict` exige o turno da pessoa. */
   const canTake = (p: Person, e: WeekEntry, role: AssignRole, strict: boolean, ignoreShift = false, dayMax?: number) => {
     if (p.role !== roleNeeded(role)) return false;
-    if (p.daysOff?.includes(weekdayOf(e.date)) || excluded(p.id, e.date)) return false;
+    if (regimeOff(p, e.date, input.settings.regime) || excluded(p.id, e.date)) return false;
     const today = busy.get(p.id)?.get(e.date) ?? [];
     // no automático: 1 serviço por dia (jornada normal); quinzena ou sobra = dois serviços
     if (today.length >= Math.max(dayMax ?? 1, quinzenaOn(p, e.date) || doubles(p.id, e.date) ? 2 : 1)) return false;

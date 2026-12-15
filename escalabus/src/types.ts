@@ -1,3 +1,4 @@
+import type { OffItem } from './components/OffPanel';
 import type { Bus, ConfirmedWork, Entry, HistoryMissing, Issue, Line, Person, Occurrence, Recipient, Schedule, Service, Settings } from '../shared/types';
 import type { Unfilled } from '../shared/generator';
 
@@ -18,6 +19,8 @@ export interface WeekendData {
   issues: Issue[];
   cancelled: { id: number; cancelReason: string | null; updatedAt: string }[];
   context: { otherConfirmed: ConfirmedWork[]; historyMissing: HistoryMissing; historyCounts: Record<number, number>; occurrences?: Occurrence[] };
+  /** Quem folga em cada dia (sábado e domingo) e por quê. */
+  off?: Record<string, OffItem[]>;
 }
 
 export interface GenerateResponse {

@@ -1,3 +1,4 @@
+import { regimeOff } from './week.js';
 import { candidateProblem, entryInterval, entryTimesValid, indexConfirmed, isOutsideShift, ROLE_TEXT, type ProblemCode } from './rules.js';
 import { addDays, dayLabel, fmtDate, isSaturday, overlaps, sundayOf, weekdayOf } from './time.js';
 import type { AssignRole, Bus, ConfirmedWork, Entry, Line, Person, Service, Settings } from './types.js';
@@ -64,7 +65,7 @@ export interface GenerateInput {
   entries: Entry[];
   people: Person[];
   otherConfirmed: ConfirmedWork[];
-  settings: Pick<Settings, 'maxServicesPerDay' | 'allowBothDays' | 'allowOutsideShift' | 'weekendAlternation'>;
+  settings: Pick<Settings, 'maxServicesPerDay' | 'allowBothDays' | 'allowOutsideShift' | 'weekendAlternation'> & Partial<Pick<Settings, 'regime'>>;
   /** Mantém quem já está nas vagas (ex.: copiado da última escala) e só preenche as vazias. */
   keepAssigned?: boolean;
   /** Pessoa -> dias em que não pode trabalhar (ausência, sobra). */
@@ -161,6 +162,8 @@ function solveRole(
     const res: number[] = [];
     pool.forEach((p, pi) => {
       if (input.exclusions?.get(p.id)?.has(e.date)) return;
+      // folga fixa do cadastro ou rodízio 5x2 — quem dobra (sobra) no dia não perde a dobra
+      if (!input.doubles?.get(p.id)?.has(e.date) && regimeOff(p, e.date, input.settings.regime)) return;
       if (!candidateProblem(e, role, p, { settings: input.settings, confirmedIdx, doubles: input.doubles }, [])) res.push(pi);
     });
     return res;

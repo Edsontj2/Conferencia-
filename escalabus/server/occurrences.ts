@@ -3,7 +3,9 @@ import { z } from 'zod';
 import type { Database, Mode, Q, Row } from './db.js';
 import { nowIso } from './db.js';
 import { HttpError } from './schedules.js';
-import { indexOccurrences } from '../shared/occurrences.js';
+import { indexOccurrences, onVacation } from '../shared/occurrences.js';
+import { regimeOff } from '../shared/week.js';
+import * as repo from './repo.js';
 import { addDays, isValidDate } from '../shared/time.js';
 import type { Occurrence, OccurrenceIndex } from '../shared/types.js';
 
@@ -38,6 +40,36 @@ const dm = (d: string) => `${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][
 const describe = (o: Pick<Occurrence, 'kind' | 'dateFrom' | 'dateTo' | 'doubleDate'>) => o.kind === 'sobra'
   ? `sobra (folga ${dm(o.dateFrom)}, dobra ${o.doubleDate ? dm(o.doubleDate) : '?'})`
   : `ausência ${o.dateFrom === o.dateTo ? dm(o.dateFrom) : `de ${dm(o.dateFrom)} a ${dm(o.dateTo)}`}`;
+
+export type OffReason = 'ferias' | 'ausencia' | 'sobra' | 'fixa' | 'rodizio';
+export interface OffItem { id: number; name: string; role: string; reason: OffReason; detail: string }
+const dmy = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+
+/**
+ * Quem folga em cada dia do período e por quê (pessoas ativas), em ordem alfabética:
+ * férias, ausência, folga de sobra, folga fixa do cadastro ou rodízio do 5x2.
+ */
+export async function offList(q: Q, from: string, to: string): Promise<Record<string, OffItem[]>> {
+  const people = (await repo.listPeople(q)).filter((p) => p.active);
+  const settings = await repo.getSettings(q);
+  const occ = await listOccurrences(q, from, to);
+  const out: Record<string, OffItem[]> = {};
+  for (let d = from, i = 0; d <= to && i < 31; d = addDays(d, 1), i++) {
+    const list: OffItem[] = [];
+    for (const p of people) {
+      const o = occ.find((x) => x.personId === p.id && x.dateFrom <= d && x.dateTo >= d);
+      const dbl = occ.some((x) => x.personId === p.id && x.doubleDate === d);
+      let reason: OffReason | null = null; let detail = '';
+      if (onVacation(p, d)) { reason = 'ferias'; detail = `até ${dmy(p.feriasAte!)}`; }
+      else if (o?.kind === 'ausencia') { reason = 'ausencia'; detail = o.note || ''; }
+      else if (o?.kind === 'sobra') { reason = 'sobra'; detail = o.doubleDate ? `dobra ${dmy(o.doubleDate)}` : ''; }
+      else if (!dbl) { const r = regimeOff(p, d, settings.regime); if (r) reason = r; }
+      if (reason) list.push({ id: p.id, name: p.name, role: p.role, reason, detail });
+    }
+    out[d] = list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
+  }
+  return out;
+}
 
 /**
  * Registra ausência ou sobra sem duplicar: o mesmo registro de novo não é gravado (devolve o existente, duplicate = true);

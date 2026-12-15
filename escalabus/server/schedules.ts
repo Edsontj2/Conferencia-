@@ -2,8 +2,9 @@ import type { Q } from './db.js';
 import { nowIso } from './db.js';
 import * as repo from './repo.js';
 import { buildContextMaps, candidateProblem, canConfirm, hasErrors, indexConfirmed, isOutsideShift, validateSchedule, type RuleContext } from '../shared/rules.js';
-import { listOccurrences, occurrenceIndex } from './occurrences.js';
+import { listOccurrences, occurrenceIndex, offList } from './occurrences.js';
 import { buildSlotsFromServices, compareEntries, generateSchedule } from '../shared/generator.js';
+import { regimeOff } from '../shared/week.js';
 import { diffEntries } from '../shared/diff.js';
 import { absInterval, addDays, isSaturday, isValidHM, overlaps, sundayOf, weekdayOf } from '../shared/time.js';
 import type { AssignRole, Entry, Issue, Schedule } from '../shared/types.js';
@@ -70,7 +71,7 @@ export async function getWeekend(q: Q, saturday: string) {
   const issues = schedule ? validateSchedule(schedule.entries, ctx) : validateSchedule([], ctx).filter((i) => i.severity === 'warning');
   const cancelled = (await repo.listSchedulesMeta(q, { from: saturday, to: saturday, status: 'cancelada' })).filter((s) => s.saturday === saturday);
   return {
-    saturday, sunday: sundayOf(saturday), schedule, issues, cancelled,
+    saturday, sunday: sundayOf(saturday), schedule, issues, cancelled, off: await offList(q, saturday, sundayOf(saturday)),
     context: { otherConfirmed: ctx.otherConfirmed, historyMissing: ctx.historyMissing, historyCounts: await repo.historyCounts(q), occurrences: await listOccurrences(q, saturday, sundayOf(saturday)) },
   };
 }
@@ -118,7 +119,7 @@ export function copyPrevious(slots: Entry[], prev: Entry[], ctx: RuleContext): {
       const p = ctx.people.get(pid);
       // folguista não tem serviço fixo: a vaga volta a ser vaga e o gerador decide
       if (p?.folguista) continue;
-      const ok = !!p && !ctx.occ?.off.get(pid)?.has(e.date) && !isOutsideShift(e, p)
+      const ok = !!p && !ctx.occ?.off.get(pid)?.has(e.date) && !isOutsideShift(e, p) && !regimeOff(p, e.date, ctx.settings.regime)
         && !candidateProblem(e, role, p, { settings: ctx.settings, confirmedIdx, doubles: ctx.occ?.double }, slots);
       if (!ok) { changed++; continue; }
       if (role === 'driver') { e.driverId = p.id; e.driverName = p.name; } else { e.conductorId = p.id; e.conductorName = p.name; }

@@ -1079,3 +1079,21 @@ button.sb-link:disabled { opacity: .5; cursor: not-allowed; }
 .mg-names { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; font-size: .88rem; }
 .mg-eq { color: #94a3b8; }
 @media (max-width: 640px) { .mg-dupe { grid-template-columns: 1fr auto; } .mg-dupe .muted { display: none; } }
+/* ---------- quem folga ---------- */
+.off-panel { margin-top: 1rem; }
+.off-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .6rem; }
+.off-head h3 { margin: 0; font-size: 1rem; }
+.off-days { display: flex; flex-wrap: wrap; gap: .35rem; }
+.off-days button { border: 1px solid rgba(148, 163, 184, .35); background: #fff; border-radius: 999px; padding: .3rem .7rem; font: inherit; font-size: .8rem; cursor: pointer; color: #334155; }
+.off-days button.on { background: #eef2ff; border-color: #a5b4fc; color: #3730a3; font-weight: 600; }
+.off-days .count { margin-left: .25rem; font-size: .72rem; color: #64748b; }
+.off-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+.off-role { font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; margin-bottom: .3rem; }
+.off-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .2rem; }
+.off-list li { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .35rem .55rem; border-radius: 10px; background: rgba(248, 250, 252, .9); font-size: .86rem; }
+.off-badge { font-size: .7rem; font-weight: 600; padding: .12rem .5rem; border-radius: 99px; white-space: nowrap; }
+.off-ferias { background: rgba(14, 165, 233, .12); color: #0369a1; }
+.off-ausencia { background: #fee2e2; color: #b91c1c; }
+.off-sobra { background: #fef3c7; color: #92400e; }
+.off-fixa { background: #f1f5f9; color: #475569; }
+.off-rodizio { background: #e0e7ff; color: #3730a3; }

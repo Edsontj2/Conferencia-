@@ -9,12 +9,13 @@ import { PageHeader } from '../components/PageHeader';
 import { Icon } from '../components/Icons';
 import { IssuesPanel, Modal } from '../components/ui';
 import { openAssistant } from '../components/AssistantPanel';
+import { OffPanel, type OffItem } from '../components/OffPanel';
 import type { Issue, WeekEntry, WeekSchedule } from '../../shared/types';
 import { addDays, dayLabel, fmtDate, fmtHours, serviceMinutes, todayLocal } from '../../shared/time';
 import { mondayOf, newWeekId, weekDates } from '../../shared/week';
 import { downloadBlob, renderSheetsPng, type ImageSheet } from '../lib/scheduleImage';
 
-interface WeekData { monday: string; schedule: WeekSchedule | null; issues: Issue[]; settings: { regime?: string; dailyHours?: number } }
+interface WeekData { monday: string; schedule: WeekSchedule | null; issues: Issue[]; settings: { regime?: string; dailyHours?: number }; off?: Record<string, OffItem[]> }
 
 jspreadsheet.setDictionary({
   'Insert a new column before': 'Inserir coluna antes', 'Insert a new column after': 'Inserir coluna depois', 'Delete selected columns': 'Excluir colunas',
@@ -251,6 +252,7 @@ export function SemanaPage() {
         arraste o canto da célula para copiar para baixo; clique com o botão direito para inserir/excluir linhas ou ordenar; Ctrl+S salva.
         Cores: <span className="wk-legend bad">erro</span> <span className="wk-legend warn">aviso</span> <span className="wk-legend vac">vaga vazia</span> <span className="wk-legend pin">fixado a pedido</span>
       </p>
+      {data?.off && <OffPanel off={data.off} dates={dates} day={activeDay} />}
       {issues.length > 0 && <IssuesPanel issues={issues} />}
       {pickDays && (
         <Modal title="Gerar só alguns dias" onClose={() => setPickDays(null)} footer={<>

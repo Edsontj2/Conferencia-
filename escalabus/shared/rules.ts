@@ -1,3 +1,4 @@
+import { regimeOff } from './week.js';
 import { onVacation } from './occurrences.js';
 import {
   absInterval, addDays, dayLabel, fitsAvailability, fmtDate, isSaturday, isValidHM, overlaps, sundayOf,
@@ -14,7 +15,7 @@ export interface RuleContext {
   buses: Map<number, Bus>;
   /** Participações em OUTRAS escalas confirmadas (normalmente ±7 dias do fim de semana). */
   otherConfirmed: ConfirmedWork[];
-  settings: Pick<Settings, 'maxServicesPerDay' | 'allowBothDays' | 'allowOutsideShift' | 'weekendAlternation'>;
+  settings: Pick<Settings, 'maxServicesPerDay' | 'allowBothDays' | 'allowOutsideShift' | 'weekendAlternation'> & Partial<Pick<Settings, 'regime'>>;
   /** Ausências e sobras cadastradas no fim de semana. */
   occ?: OccurrenceIndex;
   /**
@@ -199,6 +200,12 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
       }
       // Sobreposição e limite diário são verificados abaixo de forma agregada; aqui: cadastro + alternância.
       const problem = candidateProblem(e, role, p, { settings: { maxServicesPerDay: Infinity, allowOutsideShift: ctx.settings.allowOutsideShift, weekendAlternation: ctx.settings.weekendAlternation }, confirmedIdx, doubles: ctx.occ?.double }, [], { skipCadastro: keep });
+      const off = !keep && !ctx.occ?.double.get(pid)?.has(e.date) ? regimeOff(p, e.date, ctx.settings.regime) : null;
+      if (off) {
+        issues.push({ code: 'DAY_OFF', severity: 'error', entryId: e.id, role, message: off === 'fixa'
+          ? `${label(e)}: ${p.name} está na folga fixa.`
+          : `${label(e)}: ${p.name} está na folga do rodízio 5x2 (defina folgas fixas no cadastro para mudar).` });
+      }
       if ((ctx.occ?.off.get(pid)?.has(e.date) || onVacation(p, e.date)) && !keep) {
         issues.push({ code: 'ABSENT', severity: 'error', entryId: e.id, role, message: onVacation(p, e.date)
           ? `${label(e)}: ${p.name} está de férias (até ${fmtDate(p.feriasAte!)}).`
