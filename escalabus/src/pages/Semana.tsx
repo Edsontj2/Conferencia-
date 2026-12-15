@@ -13,7 +13,7 @@ import { OffPanel, type OffItem } from '../components/OffPanel';
 import type { Issue, WeekEntry, WeekSchedule } from '../../shared/types';
 import { addDays, dayLabel, fmtDate, fmtHours, serviceMinutes, todayLocal } from '../../shared/time';
 import { mondayOf, newWeekId, weekDates } from '../../shared/week';
-import { downloadBlob, offForImage, renderSheetsPng, type ImageSheet } from '../lib/scheduleImage';
+import { deliverImages, downloadBlob, fitsOneImage, offForImage, renderSheetsPng, type ImageSheet } from '../lib/scheduleImage';
 import type { WeekendData } from '../types';
 
 interface WeekData { monday: string; schedule: WeekSchedule | null; issues: Issue[]; settings: { regime?: string; dailyHours?: number }; off?: Record<string, OffItem[]> }
@@ -174,7 +174,16 @@ export function SemanaPage() {
         if (rows.length) sheets.push(sheet(d, rows, w?.off?.[d]));
       }
     }
-    const blob = await renderSheetsPng(sheets, `Gerada em ${new Date().toLocaleString('pt-BR')} · EscalaBus`);
+    const footer = `Gerada em ${new Date().toLocaleString('pt-BR')} · EscalaBus`;
+    if (which === 'week' && !fitsOneImage(sheets, footer)) {
+      // semana grande demais para uma imagem só (limite do celular): uma imagem por dia
+      const items = [];
+      for (const sh of sheets) items.push({ blob: await renderSheetsPng([sh], footer), name: `escala-${sh.title.split(' ').pop()}.png` });
+      await deliverImages(items);
+      toast(`A semana ficou grande para uma imagem só: ${items.length} imagens, uma por dia.`);
+      return;
+    }
+    const blob = await renderSheetsPng(sheets, footer);
     downloadBlob(blob, which === 'day' ? `escala-${dates[activeDay]}.png` : `escala-semana-${monday}.png`);
   });
 
