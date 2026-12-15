@@ -133,6 +133,27 @@ export function generateSchedule(input: GenerateInput): GenerateResult {
     });
   }
 
+  // Sobrou vaga com "um dia por fim de semana": cobre com quem pode fazer sábado e domingo
+  // (sem passar do limite de dias do regime nem cair em folga). Vaga coberta vale mais que a preferência.
+  const open = () => result.some((e) => e.driverId == null || e.conductorId == null);
+  if (!input.settings.allowBothDays && open()) {
+    const both: GenerateInput = { ...input, keepAssigned: true, settings: { ...input.settings, allowBothDays: true } };
+    for (const role of ['driver', 'conductor'] as AssignRole[]) {
+      if (!result.some((e) => (role === 'driver' ? e.driverId : e.conductorId) == null)) continue;
+      const pool = input.people.filter((p) => p.active && p.role === roleOf(role));
+      const rank = new Map(pool.map((p) => [p.id, random()]));
+      const r = solveRole(result, role, pool, rank, confirmedIdx, both);
+      nodes += r.nodes;
+      r.assign.forEach((pid, i) => {
+        if (pid == null) return;
+        const p = pool.find((x) => x.id === pid);
+        if (!p) return;
+        if (role === 'driver' && result[i].driverId == null) { result[i].driverId = p.id; result[i].driverName = p.name; }
+        if (role === 'conductor' && result[i].conductorId == null) { result[i].conductorId = p.id; result[i].conductorName = p.name; }
+      });
+    }
+  }
+
   for (const e of result) {
     for (const role of ['driver', 'conductor'] as AssignRole[]) {
       if ((role === 'driver' ? e.driverId : e.conductorId) != null) continue;

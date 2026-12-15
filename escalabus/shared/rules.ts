@@ -1,4 +1,4 @@
-import { regimeDays, regimeOff } from './week.js';
+import { hardOff, regimeDays, regimeOff } from './week.js';
 import { onVacation } from './occurrences.js';
 import {
   absInterval, addDays, dayLabel, fitsAvailability, fmtDate, isSaturday, isValidHM, overlaps, sundayOf,
@@ -204,9 +204,10 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
       const problem = candidateProblem(e, role, p, { settings: { maxServicesPerDay: Infinity, allowOutsideShift: ctx.settings.allowOutsideShift, weekendAlternation: ctx.settings.weekendAlternation }, confirmedIdx, doubles: ctx.occ?.double }, [], { skipCadastro: keep });
       const off = !keep && !ctx.occ?.double.get(pid)?.has(e.date) ? regimeOff(p, e.date, ctx.settings.regime) : null;
       if (off) {
-        issues.push({ code: 'DAY_OFF', severity: 'error', entryId: e.id, role, message: off === 'fixa'
+        issues.push({ code: 'DAY_OFF', severity: hardOff(off, e.date) ? 'error' : 'warning', entryId: e.id, role, message: off === 'fixa'
           ? `${label(e)}: ${p.name} está na folga fixa.`
-          : `${label(e)}: ${p.name} está na folga do rodízio 5x2 (defina folgas fixas no cadastro para mudar).` });
+          : hardOff(off, e.date) ? `${label(e)}: ${p.name} folga neste domingo (domingo sim, domingo não).`
+          : `${label(e)}: ${p.name} trabalha no dia da folga do rodízio 5x2 (a folga passa para outro dia da semana).` });
       }
       if ((ctx.occ?.off.get(pid)?.has(e.date) || onVacation(p, e.date)) && !keep) {
         issues.push({ code: 'ABSENT', severity: 'error', entryId: e.id, role, message: onVacation(p, e.date)
@@ -254,8 +255,9 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
       const days = new Set(valid.map((x) => x.e.date));
       if (days.size > 1) {
         const pre = valid.every((x) => isGrandfathered(x.e, x.role, baseline));
-        const msg = `${name} está escalado(a) no sábado e no domingo do mesmo fim de semana (a regra é um dia por fim de semana).${pre ? ' (já existia na escala salva)' : ''}`;
-        for (const x of valid) issues.push({ code: 'SAME_WEEKEND', severity: pre ? 'warning' : 'error', entryId: x.e.id, role: x.role, message: msg });
+        // preferência, não bloqueio: quando falta gente, a mesma pessoa pode fazer os dois dias (dentro do limite do regime)
+        const msg = `${name} está no sábado e no domingo deste fim de semana (a preferência é um dia por fim de semana; usado para cobrir vaga).${pre ? ' (já existia na escala salva)' : ''}`;
+        for (const x of valid) issues.push({ code: 'SAME_WEEKEND', severity: 'warning', entryId: x.e.id, role: x.role, message: msg });
       }
     }
     const perDay = new Map<string, { e: Entry; role: AssignRole }[]>();

@@ -7,10 +7,10 @@ import * as repo from './repo.js';
 import { addDays, isValidDate, weekdayOf } from '../shared/time.js';
 import { matchPerson } from '../shared/extras.js';
 import {
-  generateWeek, hoursByPerson, mondayOf, newWeekId, regimeDays, prevKey, sortWeek, validateWeek, weekCanConfirm, weekSlots, type PreviousMap, type WeekContext,
+  generateWeek, hardOff, hoursByPerson, mondayOf, newWeekId, rebalanceFullWeek, regimeDays, regimeOff, prevKey, sortWeek, validateWeek, weekCanConfirm, weekSlots, type PreviousMap, type WeekContext,
 } from '../shared/week.js';
 import { occurrenceIndex, offList } from './occurrences.js';
-import { mergeOff } from '../shared/occurrences.js';
+import { mergeOff, onVacation } from '../shared/occurrences.js';
 import type { Person, WeekEntry, WeekPin, WeekSchedule } from '../shared/types.js';
 
 const n = (v: unknown) => (v == null ? null : Number(v));
@@ -146,15 +146,36 @@ export async function generateFullWeek(q: Q, user: string, monday: string, seed?
   const limit = regimeDays(settings.regime);
   const existing = await openWeek(q, monday);
   let week: { entries: WeekEntry[]; unfilled: number } | null = null;
+  let weekId: number | null = null;
   if (existing?.status === 'confirmada') notes.push('A escala da semana já está confirmada: foi mantida como está.');
   else {
     const wknd = await repo.openScheduleForWeekend(q, saturday);
     const g = await buildWeek(q, monday, { seed, ignoreWeekend: wknd?.status !== 'confirmada' });
-    await saveWeek(q, user, { monday, entries: g.entries, id: existing?.id ?? null, source: 'automatico', notes: existing?.notes ?? null });
-    week = { entries: g.entries, unfilled: g.unfilled };
+    const saved = await saveWeek(q, user, { monday, entries: g.entries, id: existing?.id ?? null, source: 'automatico', notes: existing?.notes ?? null });
+    weekId = saved.id;
+    week = { entries: saved.entries, unfilled: g.unfilled };
   }
   let weekend: { entries: number; unfilled: number } | null = null;
   const w = await generateWeekend(q, saturday, seed);
+  // vaga que sobrou (semana ou fim de semana): troca dias e folgas do rodízio para cobrir, sem passar do limite do regime
+  const weekendOpen = w.existing?.status !== 'confirmada';
+  if (week && (week.unfilled || (weekendOpen && w.unfilled.length))) {
+    const people = await repo.listPeople(q);
+    const occ = await occurrenceIndex(q, monday, addDays(monday, 6));
+    const n = rebalanceFullWeek({
+      week: week.entries, weekend: w.entries, people, regime: settings.regime, allowOutsideShift: !!settings.allowOutsideShift, fillWeekend: weekendOpen,
+      offKind: (p, d) => {
+        if (occ.off.get(p.id)?.has(d) || onVacation(p, d)) return 'dura';
+        const r = regimeOff(p, d, settings.regime);
+        return hardOff(r, d) ? 'dura' : r ? 'rodizio' : null;
+      },
+    });
+    if (n) {
+      await saveWeek(q, user, { monday, entries: week.entries, id: weekId, source: 'automatico', notes: existing?.notes ?? null });
+      week.unfilled = week.entries.reduce((t, e) => t + (e.driverId == null ? 1 : 0) + (e.conductorId == null ? 1 : 0), 0);
+      w.unfilled = w.unfilled.filter((u) => { const e = w.entries.find((x) => x.id === u.entryId); return !e || (u.role === 'driver' ? e.driverId : e.conductorId) == null; });
+    }
+  }
   if (w.existing?.status === 'confirmada') notes.push('A escala do fim de semana já está confirmada: foi mantida como está.');
   else if (!w.entries.length) notes.push('Não há serviços de sábado/domingo cadastrados.');
   else {

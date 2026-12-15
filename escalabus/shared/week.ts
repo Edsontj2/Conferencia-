@@ -33,17 +33,28 @@ export const weekDates = (monday: string) => [0, 1, 2, 3, 4].map((i) => addDays(
  * Folgas do rodízio 5x2 para quem não tem folga fixa no cadastro: 2 dias da semana (segunda a domingo)
  * sorteados por pessoa e semana — não precisam ser seguidos. O sorteio é estável (mesma pessoa e mesma semana
  * dão sempre os mesmos dias), para a escala da semana e a do fim de semana enxergarem as mesmas folgas.
- * Descanso no domingo: pelo menos 1 a cada 4 semanas (regra do repouso para atividades fora do comércio) —
- * na semana da vez a pessoa folga no domingo + 1 dia sorteado de segunda a sábado.
+ * Domingo sim, domingo não: numa semana a pessoa folga no domingo + 1 dia sorteado de segunda a sábado; na outra,
+ * trabalha no domingo e as 2 folgas caem de segunda a sábado. Metade da equipe de cada função folga em cada domingo.
  */
+/**
+ * Semana em que a pessoa folga no domingo (5x2 sem folga fixa): alterna toda semana. A paridade usa id/2 para
+ * dividir a equipe ao meio tanto quando motoristas e cobradores foram cadastrados intercalados quanto em sequência.
+ */
+export function sundayOffWeek(personId: number, monday: string): boolean {
+  const week = Math.round((Date.parse(`${monday}T12:00:00Z`) - Date.parse('2026-01-05T12:00:00Z')) / (7 * 86_400_000));
+  return (((week + Math.floor(personId / 2)) % 2) + 2) % 2 === 0;
+}
+/** Folga que não pode ser trocada de dia: a fixa do cadastro e o domingo do rodízio (domingo sim, domingo não). */
+export const hardOff = (kind: OffKind | null, date: string) => kind === 'fixa' || (kind === 'rodizio' && weekdayOf(date) === 0);
+
 export function rotationOffDays(personId: number, monday: string): string[] {
   let h = 2166136261;
   for (const ch of `${personId}|${monday}`) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
   const next = () => { h = (Math.imul(h ^ (h >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return h / 4294967296; };
   const week = Math.round((Date.parse(`${monday}T12:00:00Z`) - Date.parse('2026-01-05T12:00:00Z')) / (7 * 86_400_000));
-  if ((((week + personId) % 4) + 4) % 4 === 0) return [addDays(monday, Math.floor(next() * 6)), addDays(monday, 6)];
-  const a = Math.floor(next() * 7);
-  let b = Math.floor(next() * 6);
+  if (sundayOffWeek(personId, monday)) return [addDays(monday, Math.floor(next() * 6)), addDays(monday, 6)];
+  const a = Math.floor(next() * 6);
+  let b = Math.floor(next() * 5);
   if (b >= a) b++;
   return [a, b].sort().map((i) => addDays(monday, i));
 }
@@ -108,8 +119,10 @@ export function validateWeek(entries: WeekEntry[], ctx: WeekContext): Issue[] {
       if (!p.active) issues.push({ code: 'INACTIVE', severity: 'error', entryId: e.id, role, message: `${p.name} está inativo(a).` });
       const off = regimeOff(p, e.date, ctx.settings.regime);
       if (off) {
-        issues.push({ code: 'DAY_OFF', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role,
-          message: off === 'fixa' ? `${p.name} está na folga fixa (${label(e.date)}).` : `${p.name} está na folga do rodízio 5x2 (${label(e.date)}); defina folgas fixas no cadastro para mudar.` });
+        issues.push({ code: 'DAY_OFF', severity: e.pinned || !hardOff(off, e.date) ? 'warning' : 'error', entryId: e.id, role,
+          message: off === 'fixa' ? `${p.name} está na folga fixa (${label(e.date)}).`
+            : hardOff(off, e.date) ? `${p.name} folga neste domingo (domingo sim, domingo não) e está escalado(a).`
+            : `${p.name} trabalha no dia da folga do rodízio 5x2 (${label(e.date)}); a folga passa para outro dia da semana.` });
       }
       if (onVacation(p, e.date)) {
         issues.push({ code: 'ABSENT', severity: e.pinned ? 'warning' : 'error', entryId: e.id, role, message: `${p.name} está de férias em ${label(e.date)} (até ${fmtDate(p.feriasAte!)}) e está escalado(a).` });
@@ -483,3 +496,55 @@ export function hoursByPerson(items: { date: string; startTime: string; endTime:
     };
   }).sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name));
 }
+
+/* ---------------- Semana completa: ajuste final entre a semana e o fim de semana ---------------- */
+type Slot = { date: string; startTime: string; endTime: string; driverId: number | null; driverName: string; conductorId: number | null; conductorName: string; pinned?: boolean };
+
+/**
+ * Cobre vagas que sobraram no fim de semana trocando dias: uma pessoa que poderia cobrir a vaga mas já tem o limite
+ * de dias (por causa da semana) passa um dia de semana para outra pessoa que ainda tem dia livre, e assume a vaga.
+ * Ninguém passa do limite do regime, ninguém trabalha na folga/falta, e vaga fixada a pedido não é tocada.
+ * Altera as listas recebidas e devolve quantas vagas cobriu.
+ */
+export function rebalanceFullWeek(input: {
+  week: Slot[]; weekend: Slot[]; people: Person[]; regime: Regime | undefined; allowOutsideShift: boolean;
+  /** false quando o fim de semana está confirmado: só as vagas de segunda a sexta são preenchidas. */
+  fillWeekend?: boolean;
+  /** 'dura' = folga fixa, férias, ausência; 'rodizio' = folga sorteada do 5x2 (pode trocar de dia se faltar gente). */
+  offKind: (p: Person, date: string) => 'dura' | 'rodizio' | null;
+}): number {
+  const limit = regimeDays(input.regime);
+  const all = () => [...input.week, ...input.weekend];
+  const worksOn = (pid: number, d: string) => all().some((e) => e.date === d && (e.driverId === pid || e.conductorId === pid));
+  const daysOf = (pid: number) => new Set(all().filter((e) => e.driverId === pid || e.conductorId === pid).map((e) => e.date)).size;
+  const fits = (p: Person, e: Slot) => input.allowOutsideShift || !isValidHM(e.startTime) || fitsAvailability(e.date, e.startTime, e.endTime, p.availStart, p.availEnd);
+  let soft = false; // segunda rodada: aceita quem está na folga do rodízio (folga passa para outro dia)
+  const offOk = (p: Person, d: string) => { const k = input.offKind(p, d); return !k || (soft && k === 'rodizio'); };
+  const can = (p: Person, e: Slot, role: AssignRole) => p.active && p.role === roleNeeded(role) && offOk(p, e.date) && !worksOn(p.id, e.date) && fits(p, e);
+  const put = (e: Slot, role: AssignRole, p: Person) => { if (role === 'driver') { e.driverId = p.id; e.driverName = p.name; } else { e.conductorId = p.id; e.conductorName = p.name; } };
+  let fixed = 0;
+  for (const round of [false, true]) {
+  soft = round;
+  for (const ew of [...input.week, ...(input.fillWeekend === false ? [] : input.weekend)]) {
+    for (const role of ROLES) {
+      if (idOf(ew as WeekEntry, role) != null) continue;
+      const cands = input.people.filter((p) => can(p, ew, role));
+      // 1) alguém que ainda tem dia livre
+      const direct = cands.find((p) => daysOf(p.id) < limit);
+      if (direct) { put(ew, role, direct); fixed++; continue; }
+      // 2) troca: P libera um dia de semana para Q (que tem dia livre) e assume a vaga do fim de semana
+      let done = false;
+      for (const p of cands) {
+        for (const x of input.week.filter((e) => e.date !== ew.date && idOf(e as WeekEntry, role) === p.id && !e.pinned)) {
+          const q = input.people.find((o) => o.id !== p.id && can(o, x, role) && daysOf(o.id) < limit);
+          if (!q) continue;
+          put(x, role, q); put(ew, role, p); fixed++; done = true; break;
+        }
+        if (done) break;
+      }
+    }
+  }
+  }
+  return fixed;
+}
+

@@ -32,15 +32,17 @@ describe('geração aleatória', () => {
     }
   });
 
-  it('sorteio respeita um dia por fim de semana', () => {
+  it('um dia por fim de semana é preferência: com gente sobrando, um dia cada; faltando, a mesma pessoa cobre os dois', () => {
     const slots = [entry(SAT, '06:00', '12:00', { busId: 1 }), entry(SUN, '06:00', '12:00', { busId: 1 })];
-    const people = [person(1, 'motorista'), person(3, 'cobrador'), person(4, 'cobrador')];
+    const two = [person(1, 'motorista'), person(2, 'motorista'), person(3, 'cobrador'), person(4, 'cobrador')];
+    const one = [person(1, 'motorista'), person(3, 'cobrador'), person(4, 'cobrador')];
     for (let seed = 1; seed <= 10; seed++) {
-      const r = generateSchedule({ entries: slots, people, otherConfirmed: [], settings: { maxServicesPerDay: 1 }, historyCounts: {}, seed });
-      expect(r.unfilled.filter((u) => u.role === 'driver')).toHaveLength(1);
-      expect(r.unfilled[0].reasons.join(' ')).toMatch(/outro dia deste fim de semana/);
-      const both = generateSchedule({ entries: slots, people, otherConfirmed: [], settings: { maxServicesPerDay: 1, allowBothDays: true }, historyCounts: {}, seed });
-      expect(both.unfilled).toEqual([]);
+      const r = generateSchedule({ entries: slots, people: two, otherConfirmed: [], settings: { maxServicesPerDay: 1 }, historyCounts: {}, seed });
+      expect(r.unfilled).toEqual([]);
+      expect(new Set(r.entries.map((e) => e.driverId)).size).toBe(2); // um dia cada
+      const s = generateSchedule({ entries: slots, people: one, otherConfirmed: [], settings: { maxServicesPerDay: 1 }, historyCounts: {}, seed });
+      expect(s.unfilled).toEqual([]); // vaga coberta: o único motorista faz sábado e domingo
+      expect(s.entries.every((e) => e.driverId === 1)).toBe(true);
     }
   });
 
