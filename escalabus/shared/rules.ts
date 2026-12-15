@@ -1,4 +1,4 @@
-import { regimeOff } from './week.js';
+import { regimeDays, regimeOff } from './week.js';
 import { onVacation } from './occurrences.js';
 import {
   absInterval, addDays, dayLabel, fitsAvailability, fmtDate, isSaturday, isValidHM, overlaps, sundayOf,
@@ -25,6 +25,8 @@ export interface RuleContext {
    */
   baseline?: Entry[];
   historyMissing?: HistoryMissing;
+  /** Pessoa -> dias trabalhados de segunda a sexta na escala da semana (limite do regime). */
+  weekWork?: Map<number, Set<string>>;
 }
 
 export const ROLE_TEXT: Record<AssignRole, string> = { driver: 'motorista', conductor: 'cobrador' };
@@ -296,6 +298,23 @@ export function validateSchedule(entries: Entry[], ctx: RuleContext): Issue[] {
 
   if (entries.length === 0) {
     issues.push({ code: 'EMPTY', severity: 'incomplete', message: 'A escala não tem nenhum serviço.' });
+  }
+  // Regime (5x2/6x1): dias da escala da semana + dias deste fim de semana não passam do limite
+  if (ctx.weekWork?.size) {
+    const limit = regimeDays(ctx.settings.regime);
+    const wkd = new Map<number, Set<string>>();
+    for (const e of entries) for (const pid of [e.driverId, e.conductorId]) {
+      if (pid == null || (e.date !== sat && e.date !== sun)) continue;
+      if (!wkd.has(pid)) wkd.set(pid, new Set());
+      wkd.get(pid)!.add(e.date);
+    }
+    for (const [pid, ds] of wkd) {
+      const wk = ctx.weekWork.get(pid)?.size ?? 0;
+      if (wk + ds.size <= limit) continue;
+      const e = entries.find((x) => (x.driverId === pid || x.conductorId === pid) && ds.has(x.date))!;
+      issues.push({ code: 'REGIME', severity: 'error', entryId: e.id, role: e.driverId === pid ? 'driver' : 'conductor',
+        message: `${ctx.people.get(pid)?.name ?? `#${pid}`} já trabalha ${wk} dia(s) na escala da semana; com o fim de semana ficaria com ${wk + ds.size} (o ${ctx.settings.regime ?? '6x1'} permite ${limit}).` });
+    }
   }
   // Sobras: no dia da dobra a pessoa faz dois serviços
   for (const [pid, ds] of ctx.occ?.double ?? []) {

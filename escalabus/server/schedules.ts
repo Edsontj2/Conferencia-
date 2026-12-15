@@ -4,7 +4,7 @@ import * as repo from './repo.js';
 import { buildContextMaps, candidateProblem, canConfirm, hasErrors, indexConfirmed, isOutsideShift, validateSchedule, type RuleContext } from '../shared/rules.js';
 import { listOccurrences, occurrenceIndex, offList } from './occurrences.js';
 import { buildSlotsFromServices, compareEntries, generateSchedule } from '../shared/generator.js';
-import { regimeOff } from '../shared/week.js';
+import { regimeDays, regimeOff } from '../shared/week.js';
 import { diffEntries } from '../shared/diff.js';
 import { absInterval, addDays, isSaturday, isValidHM, overlaps, sundayOf, weekdayOf } from '../shared/time.js';
 import type { AssignRole, Entry, Issue, Schedule } from '../shared/types.js';
@@ -31,8 +31,22 @@ export async function weekendContext(q: Q, saturday: string, scheduleId: number 
   const occ = await occurrenceIndex(q, saturday, sun);
   return {
     saturday, ...buildContextMaps(people, lines, buses), otherConfirmed, settings, baseline, occ,
-    historyMissing: { saturday: !hasSat, sunday: !hasSun },
+    historyMissing: { saturday: !hasSat, sunday: !hasSun }, weekWork: await weekWorkFor(q, saturday),
   };
+}
+
+/** Dias trabalhados de segunda a sexta (escala da semana não cancelada) da semana deste sábado, por pessoa. */
+export async function weekWorkFor(q: Q, saturday: string): Promise<Map<number, Set<string>>> {
+  const rows = await q<{ date: string; driver_id: number | null; conductor_id: number | null }>(
+    `SELECT e.date, e.driver_id, e.conductor_id FROM week_entries e JOIN week_schedules s ON s.id = e.schedule_id
+     WHERE s.status <> 'cancelada' AND e.date BETWEEN ? AND ?`, [addDays(saturday, -5), addDays(saturday, -1)]);
+  const m = new Map<number, Set<string>>();
+  for (const r of rows) for (const id of [r.driver_id, r.conductor_id]) {
+    if (id == null) continue;
+    if (!m.has(Number(id))) m.set(Number(id), new Set());
+    m.get(Number(id))!.add(String(r.date));
+  }
+  return m;
 }
 
 /**
@@ -72,7 +86,10 @@ export async function getWeekend(q: Q, saturday: string) {
   const cancelled = (await repo.listSchedulesMeta(q, { from: saturday, to: saturday, status: 'cancelada' })).filter((s) => s.saturday === saturday);
   return {
     saturday, sunday: sundayOf(saturday), schedule, issues, cancelled, off: await offList(q, saturday, sundayOf(saturday)),
-    context: { otherConfirmed: ctx.otherConfirmed, historyMissing: ctx.historyMissing, historyCounts: await repo.historyCounts(q), occurrences: await listOccurrences(q, saturday, sundayOf(saturday)) },
+    context: {
+      otherConfirmed: ctx.otherConfirmed, historyMissing: ctx.historyMissing, historyCounts: await repo.historyCounts(q), occurrences: await listOccurrences(q, saturday, sundayOf(saturday)),
+      weekWork: Object.fromEntries([...(ctx.weekWork ?? new Map())].map(([k, v]) => [k, [...v]])),
+    },
   };
 }
 
@@ -119,6 +136,8 @@ export function copyPrevious(slots: Entry[], prev: Entry[], ctx: RuleContext): {
       const p = ctx.people.get(pid);
       // folguista não tem serviço fixo: a vaga volta a ser vaga e o gerador decide
       if (p?.folguista) continue;
+      // regime: quem já completou os dias na escala da semana não repete no fim de semana
+      if ((ctx.weekWork?.get(pid)?.size ?? 0) + slots.filter((x) => x.date !== e.date && (x.driverId === pid || x.conductorId === pid)).length >= regimeDays(ctx.settings.regime)) { changed++; continue; }
       const ok = !!p && !ctx.occ?.off.get(pid)?.has(e.date) && !isOutsideShift(e, p) && !regimeOff(p, e.date, ctx.settings.regime)
         && !candidateProblem(e, role, p, { settings: ctx.settings, confirmedIdx, doubles: ctx.occ?.double }, slots);
       if (!ok) { changed++; continue; }
@@ -171,7 +190,7 @@ export async function generate(q: Q, saturday: string, seed?: number) {
   const r = generateSchedule({
     entries: slots.entries, people: [...ctx.people.values()], otherConfirmed: ctx.otherConfirmed,
     settings: ctx.settings, historyCounts: await repo.historyCounts(q), seed,
-    keepAssigned: true, exclusions: ctx.occ?.off, doubles: ctx.occ?.double,
+    keepAssigned: true, exclusions: ctx.occ?.off, doubles: ctx.occ?.double, weekWork: ctx.weekWork,
   });
   const entries = normalizeEntries(r.entries, ctx);
   return {

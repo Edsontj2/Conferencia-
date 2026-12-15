@@ -133,6 +133,24 @@ export function SemanaPage() {
       toast(base + (r.unfilled ? `${r.unfilled} vaga(s) sem gente disponível.` : 'Todas as vagas preenchidas. Revise e salve.'));
     });
   };
+  /** Segunda a domingo de uma vez: escala da semana + fim de semana, cada pessoa no limite do regime (5 dias no 5x2). */
+  const generateFull = () => {
+    if ((entries.length || dirty) && !confirm('Gerar a semana completa (segunda a domingo) substitui o rascunho da semana e o do fim de semana. Escalas confirmadas não são alteradas. Continuar?')) return;
+    void run('Montando segunda a domingo…', async () => {
+      const r = await send<{ notes: string[]; week: { unfilled: number } | null; weekend: { entries: number; unfilled: number } | null; limit: number; regime: string; people: number; full: number; over: number }>(
+        'POST', '/api/week/full', { monday, seed: Date.now() % 2147483647 });
+      await load();
+      window.dispatchEvent(new CustomEvent('escalabus:weekend-changed', { detail: { saturday: addDays(monday, 5) } }));
+      const vac = (r.week?.unfilled ?? 0) + (r.weekend?.unfilled ?? 0);
+      toast([
+        `Semana completa salva como rascunho (seg a dom, ${r.regime}).`,
+        `${r.people} pessoa(s) escalada(s), ${r.full} com ${r.limit} dias${r.over ? `, ${r.over} acima do limite` : ''}.`,
+        vac ? `${vac} vaga(s) sem gente disponível.` : 'Todas as vagas preenchidas.',
+        ...r.notes,
+      ].join(' '), r.over || r.notes.some((n) => n.includes('não foi salvo')) ? 'err' : undefined);
+    });
+  };
+
   /** Abre a escolha de dias: por padrão, os dias desta semana depois de hoje (ou a semana toda, se ainda não começou). */
   const openPickDays = () => {
     const today = todayLocal();
@@ -219,6 +237,7 @@ export function SemanaPage() {
         <div className="wk-actions">
           <button className="btn btn-ai" disabled={!online} onClick={openAssistant}><Icon.chat /> Assistente</button>
           <button className="btn" disabled={!online || !!busy || status === 'confirmada'} onClick={generate}><Icon.shuffle /> Gerar automaticamente</button>
+          <button className="btn btn-primary" disabled={!online || !!busy || status === 'confirmada'} onClick={generateFull} title="Gera e salva a escala da semana e a do fim de semana juntas, respeitando o regime (5 dias trabalhados de 7 no 5x2)"><Icon.calendar /> Gerar semana completa</button>
           <button className="btn" disabled={!online || !!busy || status === 'confirmada'} onClick={openPickDays} title="Gerar só alguns dias (ex.: quinta e sexta) sem mexer nos outros"><Icon.calendar /> Gerar dias</button>
           <button className="btn" disabled={!entries.length || !!busy} onClick={() => void image('day')}><Icon.image /> Imagem do dia</button>
           <button className="btn" disabled={!entries.length || !!busy} onClick={() => void image('week')}><Icon.image /> Imagem da semana</button>

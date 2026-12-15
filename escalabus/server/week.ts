@@ -2,12 +2,12 @@ import type { Express, Request } from 'express';
 import { z } from 'zod';
 import type { Database, Mode, Q, Row } from './db.js';
 import { nowIso } from './db.js';
-import { HttpError } from './schedules.js';
+import { createSchedule, generate as generateWeekend, HttpError, updateSchedule } from './schedules.js';
 import * as repo from './repo.js';
 import { addDays, isValidDate, weekdayOf } from '../shared/time.js';
 import { matchPerson } from '../shared/extras.js';
 import {
-  generateWeek, hoursByPerson, mondayOf, newWeekId, prevKey, sortWeek, validateWeek, weekCanConfirm, weekSlots, type PreviousMap, type WeekContext,
+  generateWeek, hoursByPerson, mondayOf, newWeekId, regimeDays, prevKey, sortWeek, validateWeek, weekCanConfirm, weekSlots, type PreviousMap, type WeekContext,
 } from '../shared/week.js';
 import { occurrenceIndex, offList } from './occurrences.js';
 import { mergeOff } from '../shared/occurrences.js';
@@ -90,8 +90,10 @@ export async function previousWeek(q: Q, monday: string): Promise<{ monday: stri
 }
 
 /** Monta a semana com as regras: repete a anterior, aplica ocorrências (ausência/sobra), fixações e ausências pontuais. */
-export async function buildWeek(q: Q, monday: string, opts: { pins?: WeekPin[]; exclusions?: Map<number, Set<string>>; slots?: WeekEntry[]; keepAssigned?: boolean; seed?: number } = {}) {
+export async function buildWeek(q: Q, monday: string, opts: { pins?: WeekPin[]; exclusions?: Map<number, Set<string>>; slots?: WeekEntry[]; keepAssigned?: boolean; seed?: number; ignoreWeekend?: boolean } = {}) {
   const ctx = await weekContext(q, monday);
+  // semana completa: o rascunho do fim de semana vai ser refeito em seguida, então não limita a semana
+  if (opts.ignoreWeekend) ctx.weekendWork = new Map();
   const slots = opts.slots ?? weekSlots(monday, await repo.listServices(q), await repo.listLines(q), await repo.listBuses(q));
   const prev = opts.keepAssigned ? { monday: null, map: new Map() as PreviousMap } : await previousWeek(q, monday);
   const occ = mergeOff(ctx.occ!, opts.exclusions);
@@ -130,6 +132,49 @@ export async function proposeWeekDays(q: Q, monday: string, days: string[], base
   }
   const unfilled = picked.reduce((t, e) => t + (e.driverId == null ? 1 : 0) + (e.conductorId == null ? 1 : 0), 0);
   return { entries, unfilled, changed, kept: 0, basedOn: null, days: [...sel].sort(), pinProblems: [] as string[], issues: validateWeek(entries, r.ctx) };
+}
+
+/**
+ * Semana completa (segunda a domingo) de uma vez: monta a escala da semana, depois a do fim de semana já
+ * sabendo quem trabalha de segunda a sexta (limite do regime: 5 dias no 5x2), e salva as duas como rascunho.
+ * Escala confirmada não é mexida (vem como aviso).
+ */
+export async function generateFullWeek(q: Q, user: string, monday: string, seed?: number) {
+  const saturday = addDays(monday, 5);
+  const notes: string[] = [];
+  const settings = await repo.getSettings(q);
+  const limit = regimeDays(settings.regime);
+  const existing = await openWeek(q, monday);
+  let week: { entries: WeekEntry[]; unfilled: number } | null = null;
+  if (existing?.status === 'confirmada') notes.push('A escala da semana já está confirmada: foi mantida como está.');
+  else {
+    const wknd = await repo.openScheduleForWeekend(q, saturday);
+    const g = await buildWeek(q, monday, { seed, ignoreWeekend: wknd?.status !== 'confirmada' });
+    await saveWeek(q, user, { monday, entries: g.entries, id: existing?.id ?? null, source: 'automatico', notes: existing?.notes ?? null });
+    week = { entries: g.entries, unfilled: g.unfilled };
+  }
+  let weekend: { entries: number; unfilled: number } | null = null;
+  const w = await generateWeekend(q, saturday, seed);
+  if (w.existing?.status === 'confirmada') notes.push('A escala do fim de semana já está confirmada: foi mantida como está.');
+  else if (!w.entries.length) notes.push('Não há serviços de sábado/domingo cadastrados.');
+  else {
+    try {
+      const saved = w.existing
+        ? await updateSchedule(q, user, w.existing.id, { entries: w.entries, version: w.existing.version, action: 'semana completa' })
+        : await createSchedule(q, user, { saturday, entries: w.entries });
+      weekend = { entries: saved.entries.length, unfilled: w.unfilled.length };
+    } catch (e) { notes.push(`Fim de semana não foi salvo: ${e instanceof Error ? e.message : String(e)}`); }
+  }
+  // conferência: dias trabalhados por pessoa de segunda a domingo
+  const days = new Map<number, Set<string>>();
+  const add = (pid: number | null, d: string) => { if (pid == null) return; if (!days.has(pid)) days.set(pid, new Set()); days.get(pid)!.add(d); };
+  for (const e of (await openWeek(q, monday))?.entries ?? []) { add(e.driverId, e.date); add(e.conductorId, e.date); }
+  for (const e of (await repo.openScheduleForWeekend(q, saturday))?.entries ?? []) { add(e.driverId, e.date); add(e.conductorId, e.date); }
+  const counts = [...days.values()].map((x) => x.size);
+  return {
+    monday, saturday, notes, week, weekend, limit, regime: settings.regime ?? '6x1',
+    people: counts.length, full: counts.filter((n) => n === limit).length, over: counts.filter((n) => n > limit).length,
+  };
 }
 
 /** Gera a proposta da semana (não grava). */
@@ -224,6 +269,12 @@ export function registerWeekRoutes(app: Express, db: Database, modeOf: (req: Req
     }), req.body);
     if (b.days?.length) { res.json(await data(req, (q) => proposeWeekDays(q, b.monday, b.days!, b.entries, b.seed))); return; }
     res.json(await data(req, (q) => proposeWeek(q, b.monday, b.pins, b.seed)));
+  });
+
+  /** Semana completa (segunda a domingo): gera e salva a escala da semana e a do fim de semana juntas. */
+  app.post('/api/week/full', async (req, res) => {
+    const b = parse(z.object({ monday: mondayIn, seed: z.number().int().optional() }), req.body);
+    res.json(await data(req, (q) => generateFullWeek(q, userOf(req), b.monday, b.seed)));
   });
 
   app.post('/api/week/validate', async (req, res) => {

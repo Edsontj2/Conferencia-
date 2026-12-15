@@ -53,10 +53,16 @@ export type OffKind = 'fixa' | 'rodizio';
  * A pessoa folga nesta data pela regra do regime? Folga fixa do cadastro; no 5x2, sem folga fixa,
  * o rodízio de 2 dias sorteados. (Ausências, sobras e férias ficam em Faltas e sobras / no cadastro.)
  */
-export function regimeOff(p: Pick<Person, 'id' | 'daysOff'>, date: string, regime: Regime | undefined): OffKind | null {
-  if (p.daysOff?.length) return p.daysOff.includes(weekdayOf(date)) ? 'fixa' : null;
-  if (regime === '5x2' && rotationOffDays(p.id, mondayOf(date)).includes(date)) return 'rodizio';
-  return null;
+export function regimeOff(p: Pick<Person, 'id' | 'daysOff'> & Partial<Pick<Person, 'quinzena' | 'quinzenaUntil'>>, date: string, regime: Regime | undefined): OffKind | null {
+  const fixed = p.daysOff ?? [];
+  if (fixed.includes(weekdayOf(date))) return 'fixa';
+  if (regime !== '5x2' || fixed.length >= 2) return null;
+  const monday = mondayOf(date);
+  // quinzena trabalha de segunda a sexta (manhã + tarde): as folgas do 5x2 são o fim de semana
+  const quinz = !!p.quinzena && (!p.quinzenaUntil || monday <= p.quinzenaUntil);
+  // 5x2 com menos de 2 folgas fixas (ex.: cadastro vindo do 6x1, com 1 folga): o rodízio completa até 2
+  const rot = (quinz ? [addDays(monday, 5), addDays(monday, 6)] : rotationOffDays(p.id, monday)).filter((d) => !fixed.includes(weekdayOf(d)));
+  return rot.slice(0, 2 - fixed.length).includes(date) ? 'rodizio' : null;
 }
 
 /** Quinzena vale nesta data? */
