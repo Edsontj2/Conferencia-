@@ -17,7 +17,7 @@
       "purpose": "any"
     },
     {
-      "src": "/icon-maskable-512.png",
+      "src": "https://cdn.jsdelivr.net/gh/Edsontj2/Conferencia-@976c86eb440317b1da2731ec44fe9a08f4cc4fca/louvor/icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
