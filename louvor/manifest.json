@@ -1,0 +1,17 @@
+{
+  "name": "Louvor — escala e cifras",
+  "short_name": "Louvor",
+  "description": "Agenda de cultos, escala da equipe e cifras com troca de tom.",
+  "lang": "pt-BR",
+  "start_url": "/#/agenda",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a1530",
+  "theme_color": "#0a1530",
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
