@@ -309,6 +309,7 @@ let musQ='';
 function viewMusicas(){
   setTab('musicas');setHeader('Repertório <span>de músicas</span>');
   $('app').innerHTML=`<input type="search" class="search" id="mq" placeholder="Buscar por nome, artista ou tag…" value="${esc(musQ)}"><div class="list glass" id="mlist"></div>
+    <a class="btn" href="#/importar" style="margin-top:12px;width:100%">⇪ Importar várias de uma vez</a>
     <a class="btn pri fab" href="#/musica-editar/novo">＋ Nova música</a>`;
   const draw=()=>{const q=norm(musQ);const l=S.musicas.filter(m=>!q||norm(m.titulo+' '+(m.artista||'')+' '+(m.tags||[]).join(' ')).includes(q));
     $('mlist').innerHTML=l.map(m=>`<a class="it" href="#/musica/${m.id}"><span class="tx"><b>${esc(m.titulo)}</b><span>${esc(m.artista||'')}${(m.tags||[]).length?' · '+m.tags.map(esc).join(', '):''}${m.cifra?'':' · sem cifra'}</span></span><span class="tom">${esc(m.tom_grupo||m.tom||'—')}</span></a>`).join('')
@@ -332,6 +333,90 @@ function viewMusica(id){
   let sig=JSON.stringify(m);
   refreshFn=()=>{const n=byId('musicas',id);if(!n)return route();const ns=JSON.stringify(n);if(ns===sig)return;sig=ns;m=n;const k=n.tom_grupo||n.tom||'';if(k!==key){key=k;toast('Tom mudou para '+k);}draw();};
 }
+
+/* ================= importar várias ================= */
+function chordproToAbove(txt){
+  const meta={};const out=[];
+  txt.replace(/\r/g,'').split('\n').forEach(l=>{
+    const d=/^\s*\{\s*([a-z_]+)\s*(?::\s*(.*?))?\s*\}\s*$/i.exec(l);
+    if(d){const k=d[1].toLowerCase(),v=(d[2]||'').trim();
+      if(k==='title'||k==='t')meta.titulo=v;else if(k==='artist'||k==='subtitle'||k==='st')meta.artista=meta.artista||v;else if(k==='key')meta.tom=v;else if(k==='tempo')meta.bpm=parseInt(v,10)||null;
+      else if(/^(comment|c|ci|comment_italic)$/.test(k))out.push('['+v+']');
+      else if(/^(start_of_chorus|soc)$/.test(k))out.push('[Refrão]');
+      else if(/^(start_of_verse|sov)$/.test(k))out.push(v?'['+v+']':'');
+      else if(/^(start_of_bridge|sob)$/.test(k))out.push('[Ponte]');
+      return;}
+    out.push(l);});
+  return {meta,body:inlineToAbove(out.join('\n'))};
+}
+function parseBlock(block,fallbackTitle){
+  let {meta,body}=chordproToAbove(block);
+  const lines=body.split('\n');
+  while(lines.length&&!lines[0].trim())lines.shift();
+  const head=[];
+  while(lines.length){const l=lines[0];const t=l.trim();
+    if(!t){lines.shift();if(head.length)break;continue;}
+    const km=/^tom\s*:?\s*([A-G][#b]?m?)\b/i.exec(t);if(km){meta.tom=meta.tom||km[1].charAt(0).toUpperCase()+km[1].slice(1);lines.shift();continue;}
+    if(/^(afinação|capotraste|capo)\b/i.test(t)){lines.shift();continue;}
+    if(lineType(l)!=='lyric'||head.length>=2)break;
+    head.push(t);lines.shift();}
+  // linhas "Tom:" que aparecem depois do cabeçalho
+  for(let i=0;i<Math.min(lines.length,4);i++){const km=/^\s*tom\s*:?\s*([A-G][#b]?m?)\s*$/i.exec(lines[i]);if(km){meta.tom=meta.tom||km[1];lines.splice(i,1);break;}}
+  const cifra=lines.join('\n').replace(/\s+$/,'');
+  const titulo=(meta.titulo||head[0]||fallbackTitle||'').slice(0,120);
+  const artista=(meta.artista||(meta.titulo?head[0]:head[1])||'').slice(0,120)||null;
+  const hasChords=cifra.split('\n').some(l=>lineType(l)==='chord');
+  let tom=meta.tom&&parseKey(meta.tom)?meta.tom:(hasChords?guessKey(cifra):'');
+  return {titulo,artista,tom:tom||null,bpm:meta.bpm||null,cifra:cifra||null};
+}
+function parseImport(text){
+  text=text.replace(/\r/g,'');
+  const blocks=text.split(/\n\s*-{3,}\s*\n/).map(b=>b.trim()).filter(Boolean);
+  const anyChord=text.split('\n').some(l=>lineType(l)==='chord')||/\{.*\}/.test(text);
+  if(blocks.length===1&&!anyChord){
+    return blocks[0].split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const [t,a]=l.split(/\s+[-–—]\s+/);return {titulo:t.slice(0,120),artista:(a||'').slice(0,120)||null,tom:null,bpm:null,cifra:null};});
+  }
+  return blocks.map(b=>parseBlock(b));
+}
+let impItems=[];
+function viewImportar(){
+  setTab('musicas');editFlag=true;setHeader('Importar <span>músicas</span>','#/musicas');
+  $('app').innerHTML=`<div class="card glass">
+    <p style="margin-top:0">Cole várias cifras de uma vez, separando uma música da outra com uma linha só com <b>---</b>.<br>
+    Em cada música, a 1ª linha é o <b>nome</b> e a 2ª o <b>artista</b>. Uma linha <b>Tom: G</b> define o tom (se não tiver, uso o primeiro acorde).</p>
+    <p class="hint">Só quer cadastrar os nomes para completar depois? Cole um nome por linha (ex.: <i>Nome da música - Artista</i>), sem acordes.</p>
+    <textarea id="impTxt" spellcheck="false" style="min-height:260px" placeholder="Nome da música&#10;Artista&#10;Tom: G&#10;&#10;[Intro] G  D  Em  C&#10;&#10;G            D&#10;letra...&#10;---&#10;Outra música&#10;Outro artista&#10;..."></textarea>
+    <div class="row" style="margin-top:10px"><label class="btn sm" for="impFiles">📄 Escolher arquivos .txt / .chordpro</label>
+    <input type="file" id="impFiles" multiple accept=".txt,.cho,.chordpro,.chopro,.crd,.pro,text/plain" style="display:none">
+    <button class="btn sm blue" id="impRead">Ler músicas</button></div></div>
+  <div id="impPrev"></div>`;
+  const show=()=>{
+    const ex=new Set(S.musicas.map(m=>norm(m.titulo)));
+    impItems.forEach(it=>{it.dup=ex.has(norm(it.titulo));if(it.sel==null)it.sel=!it.dup&&!!it.titulo;});
+    const n=impItems.filter(i=>i.sel).length;
+    $('impPrev').innerHTML=impItems.length?`<h2 class="sec">${impItems.length} encontradas · ${n} marcadas</h2><div class="list glass">${impItems.map((it,i)=>`<label class="it" style="cursor:pointer"><input type="checkbox" data-i="${i}"${it.sel?' checked':''} style="width:22px;height:22px;flex:none"><span class="tx"><b>${esc(it.titulo||'(sem nome)')}</b><span>${esc(it.artista||'')}${it.cifra?' · '+it.cifra.split('\n').length+' linhas':' · só o nome'}${it.dup?' · <b style="color:#ff9a9a;display:inline">já existe</b>':''}</span></span><span class="tom">${esc(it.tom||'—')}</span></label>`).join('')}</div>
+      <button class="btn pri" id="impGo" style="width:100%;margin-top:12px"${n?'':' disabled'}>Importar ${n} ${n===1?'música':'músicas'}</button>`:'<div class="empty glass">Nenhuma música encontrada no texto.</div>';
+    $('impPrev').onchange=e=>{const c=e.target.closest('[data-i]');if(c){impItems[+c.dataset.i].sel=c.checked;show();}};
+    const go=$('impGo');if(go)go.onclick=doImport;
+  };
+  $('impRead').onclick=()=>{impItems=parseImport($('impTxt').value);show();};
+  $('impFiles').onchange=async e=>{
+    const files=[...e.target.files];const parts=[];
+    for(const f of files){const t=await f.text();parseImport(t).forEach((it,i,arr)=>{if(!it.titulo||(arr.length===1&&!/\{\s*(title|t)\s*:/i.test(t)&&!it.artista))it.titulo=it.titulo||f.name.replace(/\.[^.]+$/,'');parts.push(it);});}
+    impItems=impItems.concat(parts);show();e.target.value='';};
+  async function doImport(){
+    const rows=impItems.filter(i=>i.sel&&i.titulo).map(i=>({titulo:i.titulo,artista:i.artista,tom:i.tom,bpm:i.bpm,cifra:i.cifra&&i.cifra.slice(0,30000),tags:[]}));
+    const go=$('impGo');go.disabled=true;let ok=0;
+    for(let k=0;k<rows.length;k+=50){go.textContent=`Importando… ${ok}/${rows.length}`;
+      const {data,error}=await sb.from(TB.musicas).insert(rows.slice(k,k+50)).select();
+      if(error){toast('Parou em '+ok+' de '+rows.length+'. Confira a internet e tente de novo.',1);go.disabled=false;go.textContent='Tentar de novo';impItems=impItems.filter(i=>!(i.sel&&rows.slice(0,ok).some(r=>r.titulo===i.titulo)));return;}
+      S.musicas.push(...data);ok+=data.length;}
+    S.musicas.sort((a,b)=>a.titulo.localeCompare(b.titulo,'pt'));ls.set('louvorCache',S);
+    impItems=[];editFlag=false;toast(ok+' músicas importadas');location.hash='#/musicas';
+  }
+  if(impItems.length)show();
+}
+
 const safeUrl=u=>/^https?:\/\//i.test(u||'')?u:'#';
 
 function viewMusicaEdit(id){
@@ -428,6 +513,7 @@ function route(){
     case 'musica-editar':return viewMusicaEdit(p[1]);
     case 'palco':return viewPalco(p[1],+p[2]);
     case 'equipe':return viewEquipe();
+    case 'importar':return viewImportar();
     default:return viewAgenda();
   }
 }
