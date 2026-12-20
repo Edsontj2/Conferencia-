@@ -344,7 +344,7 @@ function setHeader(title,back,right=''){
   $('hdr').innerHTML=`${back?`<a class="back" href="${back}" aria-label="Voltar">‹</a>`:''}<h1>${title}</h1>${right}`;
 }
 function setTab(t){document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.t===t));}
-let editFlag=false;const editing=()=>editFlag;
+let editFlag=false;const editing=()=>{const a=document.activeElement;return editFlag||(!!a&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&!!a.value);};
 
 function viewAgenda(){
   setTab('agenda');setHeader('Agenda do <span>louvor</span>');

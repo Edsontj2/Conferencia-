@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1530">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Louvor">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Louvor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="__BASE__/app.css">
+</head>
+<body>
+<header class="top glass" id="hdr"><h1>Louvor</h1></header>
+<main id="app"><div class="empty">Carregando…</div></main>
+<nav class="tabs glass" id="tabs">
+  <a href="#/agenda" data-t="agenda"><span>📅</span>Agenda</a>
+  <a href="#/musicas" data-t="musicas"><span>🎵</span>Músicas</a>
+  <a href="#/equipe" data-t="equipe"><span>👥</span>Equipe</a>
+</nav>
+<div class="net" id="net">Sem conexão — mostrando a última versão salva</div>
+<div class="toast" id="toast"></div>
+<div id="popHost"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<script src="__BASE__/app.js"></script>
+</body>
+</html>
