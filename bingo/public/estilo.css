@@ -1,0 +1,25 @@
+:root{--tinta:#17233f;--fundo:#e4ecf4;--papel:#fff;--linha:#b9c7d8;--suave:#51607a;
+--b:#1b5fc1;--i:#c92a3a;--n:#177a4b;--g:#b45a00;--o:#7a3bb0;--placa:"Arial Rounded MT Bold",system-ui,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--fundo);color:var(--tinta);font:16px/1.45 system-ui,sans-serif;-webkit-text-size-adjust:100%}
+h1,h2,h3,p{margin:0}h1,h2{font-family:var(--placa);font-weight:800;line-height:1.1}h2{font-size:1.25rem}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;padding:.5rem 1rem;border:2px solid var(--tinta);border-radius:10px;background:#fff;font-weight:650;cursor:pointer}
+button:hover{background:#eef3f9}button:disabled{opacity:.45;cursor:default}
+button.forte{background:var(--tinta);color:#fff}button.forte:hover:not(:disabled){background:#273760}
+:focus-visible{outline:3px solid #f2a900;outline-offset:2px}
+input[type=text],select{width:100%;min-height:44px;padding:.5rem .75rem;border:2px solid var(--linha);border-radius:10px;background:#fff}
+label{font-weight:600}.nota{color:var(--suave);font-size:.92rem}
+.c0{--cor:var(--b)}.c1{--cor:var(--i)}.c2{--cor:var(--n)}.c3{--cor:var(--g)}.c4{--cor:var(--o)}
+.bola{display:grid;place-content:center;justify-items:center;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#fff 0 56%,var(--cor,#8996a8) 57%);
+font-family:var(--placa);font-weight:800;line-height:.95;color:var(--tinta)}
+.cartela{background:var(--papel);border-radius:14px;padding:10px;border:2px solid var(--tinta)}
+.grade{display:grid;grid-template-columns:repeat(5,1fr);gap:5px}
+.grade>*{display:grid;place-items:center;aspect-ratio:1;font-family:var(--placa);font-weight:750;font-size:clamp(1.3rem,7.5vw,2.1rem)}
+.grade .cab{aspect-ratio:auto;padding:.1em 0;color:#fff;background:var(--cor);border-radius:8px}
+.grade .num{min-height:0;padding:0;border:1.5px solid var(--linha);border-radius:8px;background:#fff;font-weight:750}
+.grade .num.ok{background:var(--cor);border-color:var(--cor);color:#fff}
+.grade .livre{font-size:.8rem;background:var(--tinta);color:#fff}
+.erro{color:#a51424;font-weight:600}
+dialog{border:2px solid var(--tinta);border-radius:16px;padding:20px;width:min(94vw,430px);color:inherit}
+dialog::backdrop{background:#17233fb8}dialog>*+*{margin-top:12px}dialog button{width:100%}

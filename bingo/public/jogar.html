@@ -1,0 +1,22 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bingo · Minha cartela</title><link rel="stylesheet" href="/estilo.css">
+<style>
+main{max-width:440px;margin:auto;padding:16px 14px 28px;display:grid;gap:14px}h1{font-size:1.7rem;overflow-wrap:anywhere}
+#entrada{display:grid;gap:12px;padding-top:8vh}#jogo{display:grid;gap:14px}
+.agora{display:grid;grid-template-columns:84px 1fr;gap:14px;align-items:center}#bola{font-size:2.1rem}#bola small{font-size:.42em}
+#ant{display:flex;gap:5px;margin-top:4px;min-height:38px}#ant .bola{width:38px;font-size:.9rem}
+#bingo{font-family:var(--placa);font-weight:800;font-size:2rem;min-height:68px}
+#bingo.pronto{background:#f2a900;color:var(--tinta);border-color:var(--tinta)}
+#aviso{min-height:1.5em;font-weight:650;text-align:center}
+.pe{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+@media(prefers-reduced-motion:no-preference){#bingo.pronto{animation:p 1s infinite alternate}@keyframes p{to{transform:scale(1.03)}}}
+</style></head><body><main>
+<h1 id="titulo">Bingo</h1>
+<form id="entrada" hidden><label for="nome">Seu nome</label><input type="text" id="nome" maxlength="24" autocomplete="given-name" required><button class="forte">Pegar minha cartela</button><p id="erro" class="erro" role="alert"></p></form>
+<div id="jogo" hidden>
+ <div class="agora"><div id="bola" class="bola" aria-live="polite">–</div><div><p id="info"></p><div id="ant"></div></div></div>
+ <div class="cartela"><div class="grade" id="grade"></div></div>
+ <button id="bingo" class="forte">BINGO!</button><p id="aviso" role="status"></p>
+ <div class="pe"><label><input type="checkbox" id="auto"> Marcar sozinho</label><span class="nota" id="codigo"></span></div>
+ <p class="nota" id="venceu"></p></div>
+</main><script type="module" src="/jogador.js"></script></body></html>

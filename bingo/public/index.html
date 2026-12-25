@@ -1,0 +1,44 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bingo · Organizador</title><link rel="stylesheet" href="/estilo.css">
+<style>
+header{display:flex;gap:12px;align-items:center;padding:14px 20px;flex-wrap:wrap}
+#titulo{font-weight:800;flex:1 1 220px;width:auto;min-width:0;font-family:var(--placa);font-size:1.7rem;border-color:transparent;background:transparent;padding-left:4px}
+#titulo:hover{border-color:var(--linha)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:20px;padding:0 20px 28px;max-width:1500px;margin:auto}
+.palco{display:grid;grid-template-columns:clamp(150px,22vw,270px) minmax(0,1fr);gap:24px;align-items:center;margin-bottom:20px}
+#bola{font-size:clamp(4rem,9vw,7.2rem)}#bola small{font-size:.32em}
+.comandos{display:grid;gap:12px;justify-items:start}#sortear{font-size:1.35rem;padding:.7rem 1.8rem}
+.linha{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.linha select{width:auto;max-width:100%}.comandos,.comandos>*{min-width:0;max-width:100%}
+#ultimas{display:flex;gap:6px;min-height:46px}#ultimas .bola{width:46px;font-size:1.05rem}
+#painel{display:grid;grid-template-columns:auto repeat(15,minmax(0,1fr));gap:4px;background:#fff;border:2px solid var(--tinta);border-radius:14px;padding:12px}
+#painel>*{display:grid;place-items:center;aspect-ratio:1;border-radius:7px;font-family:var(--placa);font-weight:700;font-size:clamp(.75rem,1.8vw,1.55rem);color:#738197;background:#f0f4f8}
+#painel .cab{padding:0 .45em;aspect-ratio:auto;background:none;color:var(--cor)}#painel .saiu{background:var(--cor);color:#fff}
+aside{display:grid;gap:20px;align-content:start}aside section{display:grid;gap:10px}
+#qr{display:block;width:100%;background:#fff;border:2px solid var(--tinta);border-radius:14px;aspect-ratio:1}
+#link{overflow-wrap:anywhere}ul{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto}
+li button{display:flex;justify-content:space-between;gap:8px;width:100%;border:0;border-bottom:1px solid var(--linha);border-radius:0;background:none;text-align:left;font-weight:500;overflow-wrap:anywhere}
+#ganhadores li button{background:#ffe7a3;font-weight:700}
+#qrGrande{width:min(96vw,82vh,720px);text-align:center}#qrGrande img{width:100%}
+@media(max-width:850px){main{grid-template-columns:minmax(0,1fr);padding:0 12px 24px}header{padding:12px}
+.palco{grid-template-columns:120px minmax(0,1fr);gap:14px}#bola{font-size:3.3rem}#painel{padding:6px;gap:2px}#painel>*{border-radius:4px}#painel .cab{padding:0 3px}#sortear{font-size:1.1rem;padding:.6rem 1rem}#qr{max-width:240px}}
+</style></head><body>
+<header><input type="text" id="titulo" maxlength="40" aria-label="Nome do bingo"><span id="rodada" class="nota"></span><button id="nova">Nova rodada</button></header>
+<main><div>
+ <div class="palco"><div id="bola" class="bola" aria-live="polite">–</div>
+  <div class="comandos"><button id="sortear" class="forte">Sortear bola</button>
+   <div class="linha"><label for="auto">Automático</label><select id="auto"><option value="0">desligado</option><option value="5">a cada 5 s</option><option value="8">a cada 8 s</option><option value="12">a cada 12 s</option></select>
+   <label for="modo">Vale</label><select id="modo"><option value="linha">linha, coluna ou diagonal</option><option value="cheia">cartela cheia</option></select>
+   <label><input type="checkbox" id="voz"> Falar números</label></div>
+   <div><p class="nota" id="conta"></p><div id="ultimas"></div></div></div></div>
+ <div id="painel"></div></div>
+<aside>
+ <section><h2>Pegue sua cartela</h2><button id="ampliar" style="padding:0;border:0;background:none"><img id="qr" alt="QR Code para pegar uma cartela"></button>
+  <p class="nota">Toque no QR para ampliar.</p><a id="link" target="_blank"></a><button id="copiar">Copiar link</button>
+  <label><input type="checkbox" id="aberta"> Aceitar novos jogadores</label><p id="rede" class="erro" role="status"></p></section>
+ <section id="secGanhou" hidden><h2>Ganhadores da rodada</h2><ul id="ganhadores"></ul></section>
+ <section><h2>Jogadores: <span id="total">0</span></h2><ul id="jogadores"></ul>
+  <form id="conferir" class="linha" style="flex-wrap:nowrap"><input type="text" id="cod" placeholder="Código da cartela" aria-label="Código da cartela" autocomplete="off"><button>Conferir</button></form><p id="erroCod" class="erro"></p></section>
+</aside></main>
+<dialog id="qrGrande"><h2>Aponte a câmera e pegue sua cartela</h2><img id="qr2" alt="QR Code ampliado"><button class="fechar">Fechar</button></dialog>
+<dialog id="ver"><h2 id="verNome"></h2><p id="verInfo"></p><div class="cartela"><div class="grade" id="verGrade"></div></div><button class="fechar">Fechar</button></dialog>
+<script type="module" src="/organizador.js"></script></body></html>
