@@ -126,6 +126,7 @@ function qr(){$('url').textContent=LINK
   x.fillStyle='#fff';x.fillRect(0,0,c.width,c.width);x.fillStyle='#000'
   for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(q.isDark(i,j))x.fillRect((j+4)*t,(i+4)*t,t,t)}
 
-function rota(){const o=location.hash==='#organizador';$('org').hidden=!o;$('jogador').hidden=o;if(o)org();else{parar();jogador()}}
-addEventListener('hashchange',rota);qr();rota()
+function rota(h=location.hash){const o=h==='#organizador';$('org').hidden=!o;$('jogador').hidden=o;if(o)org();else{parar();jogador()}}
+addEventListener('hashchange',()=>rota());for(const a of document.querySelectorAll('a'))a.onclick=()=>{rota(a.hash);scrollTo(0,0)}
+qr();rota()
 }</script></body></html>
