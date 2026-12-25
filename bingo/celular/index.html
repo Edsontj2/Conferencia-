@@ -29,6 +29,7 @@ input[type=checkbox]{min-height:0;width:20px;height:20px;vertical-align:-4px;acc
 #qr{display:block;width:100%;max-width:340px;margin:auto}#url{overflow-wrap:anywhere;font-size:14px}
 .sec{display:grid;gap:12px}#fala{font-weight:700;text-align:center;min-height:1.5em}#codigo{font-size:30px;font-weight:900;letter-spacing:.08em}
 .festa{background:#ffd23f;border-radius:18px;padding:14px;text-align:center}
+a{color:inherit;justify-self:center;padding:12px}
 </style></head><body>
 <main id="jogador" hidden>
  <h1>Sua cartela</h1><p>Toque nos números que forem chamados.</p>
@@ -36,6 +37,7 @@ input[type=checkbox]{min-height:0;width:20px;height:20px;vertical-align:-4px;acc
  <div id="festa" class="festa" role="status" hidden><h2 id="festaT"></h2><p>Grite e mostre o código ao organizador.</p></div>
  <div class="linha" style="justify-content:space-between"><p>Código da cartela<br><span id="codigo"></span></p><button id="outra">Nova cartela</button></div>
  <p id="semMemoria" hidden>Este navegador não guarda a cartela. Não feche nem recarregue a página.</p>
+ <a href="#organizador">Sou o organizador</a>
 </main>
 <main id="org" hidden>
  <h1>Bingo: organizador</h1>
@@ -46,6 +48,7 @@ input[type=checkbox]{min-height:0;width:20px;height:20px;vertical-align:-4px;acc
  <form class="sec" id="conf"><h2>Conferir ganhador</h2><div class="linha"><input id="cod" aria-label="Código da cartela" placeholder="Código da cartela" autocomplete="off" autocapitalize="characters"><button class="forte">Conferir</button></div>
  <p id="res" role="status" style="font-weight:700"></p><div class="papel" id="confP" hidden><div class="grade" id="confG"></div></div></form>
  <button id="zerar">Nova rodada</button>
+ <a href="#cartela">Ver minha cartela</a>
 </main>
 <script src="qrcode.js"></script>
 <script>{
