@@ -1,22 +1,27 @@
 // O navegador do organizador é o dono do jogo e reenvia o estado inteiro a cada
-// poucos segundos; o servidor guarda só em memória e repassa aos jogadores.
+// poucos segundos; a loja (memória ou cache) só repassa aos jogadores. Se ela
+// perder algo, os próximos envios do organizador e dos jogadores refazem.
 import QRCode from 'qrcode'
 import { cartela, faltam, novoCodigo, salaDoSegredo, validarCodigo } from './jogo.js'
 
 const LIMITE_JOGADORES = 500
+const FATIAS = 8 // entradas divididas em chaves, para gravações simultâneas não se atropelarem
 
-const json = (dados, status = 200) =>
-  Response.json(dados, { status, headers: { 'Cache-Control': 'no-store' } })
+const json = (dados, status = 200, cache = 'no-store') =>
+  Response.json(dados, { status, headers: { 'Cache-Control': cache } })
 const erro = (msg, status = 400) => json({ erro: msg }, status)
 
 const limpar = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 const salaOk = (s) => /^[2-9A-Z]{8}$/.test(s ?? '')
 
-export function criarApi({ chave, endereco }) {
-  const salas = new Map() // sala → { estado, entradas: {codigo: nome}, ganhadores: {rodada: []} }
+export function criarApi({ chave, endereco, loja }) {
+  const lerEstado = (sala) => loja.ler(`est:${sala}`)
 
-  function registrar(s, codigo, nome) {
-    if (!s.entradas[codigo] && Object.keys(s.entradas).length < LIMITE_JOGADORES) s.entradas[codigo] = nome
+  async function registrar(sala, codigo, nome) {
+    const k = `ent:${sala}:${codigo.charCodeAt(0) % FATIAS}`
+    const atual = (await loja.ler(k)) ?? {}
+    if (atual[codigo] || Object.keys(atual).length >= LIMITE_JOGADORES) return
+    await loja.gravar(k, { ...atual, [codigo]: nome })
   }
 
   const acoes = {
@@ -28,9 +33,7 @@ export function criarApi({ chave, endereco }) {
       const sorteadas = [...new Set(Array.isArray(e.sorteadas) ? e.sorteadas : [])]
         .filter((n) => Number.isInteger(n) && n >= 1 && n <= 75)
       const rodada = Math.max(1, Math.trunc(Number(e.rodada)) || 1)
-      const s = salas.get(sala) ?? { entradas: {}, ganhadores: {} }
-      salas.set(sala, s)
-      s.estado = {
+      await loja.gravar(`est:${sala}`, {
         titulo: limpar(e.titulo, 40) || 'Bingo',
         rodada,
         modo: e.modo === 'cheia' ? 'cheia' : 'linha',
@@ -39,21 +42,24 @@ export function criarApi({ chave, endereco }) {
         ganhadores: (Array.isArray(e.ganhadores) ? e.ganhadores : []).slice(0, 100)
           .map((g) => ({ id: limpar(g.id, 5), nome: limpar(g.nome, 24), modo: g.modo === 'cheia' ? 'cheia' : 'linha' })),
         jogadores: (Array.isArray(e.jogadores) ? e.jogadores : []).slice(0, LIMITE_JOGADORES).map((j) => limpar(j, 5)),
-      }
-      return json({ sala, link: `${endereco()}/jogar?s=${sala}`, entradas: s.entradas, ganhadores: s.ganhadores[rodada] ?? [] })
+      })
+      const [ganhadores, ...fatias] = await Promise.all([
+        loja.ler(`gan:${sala}:${rodada}`),
+        ...Array.from({ length: FATIAS }, (_, i) => loja.ler(`ent:${sala}:${i}`)),
+      ])
+      return json({ sala, link: `${endereco()}/jogar?s=${sala}`, entradas: Object.assign({}, ...fatias), ganhadores: ganhadores ?? [] })
     },
 
     async entrar(b) {
       const nome = limpar(b.nome, 24)
       if (!salaOk(b.sala)) return erro('Sala inválida')
       if (!nome) return erro('Escreva seu nome')
-      const s = salas.get(b.sala)
-      const est = s?.estado
+      const est = await lerEstado(b.sala)
       if (!est) return erro('O organizador ainda não abriu esta sala. Tente de novo em instantes.', 404)
       if (!est.aberta) return erro('O sorteio já começou. Peça ao organizador para reabrir as entradas.', 409)
       if (est.jogadores.length >= LIMITE_JOGADORES) return erro('A sala está cheia.', 409)
       const codigo = novoCodigo(chave, b.sala)
-      registrar(s, codigo, nome)
+      await registrar(b.sala, codigo, nome)
       return json({ codigo })
     },
 
@@ -61,23 +67,21 @@ export function criarApi({ chave, endereco }) {
     async presenca(b) {
       const codigo = salaOk(b.sala) && validarCodigo(chave, b.sala, b.codigo)
       if (!codigo) return erro('Cartela inválida')
-      const s = salas.get(b.sala)
-      if (!s) return erro('Sala fora do ar', 404)
-      registrar(s, codigo, limpar(b.nome, 24) || 'Sem nome')
+      await registrar(b.sala, codigo, limpar(b.nome, 24) || 'Sem nome')
       return json({ ok: true })
     },
 
     async gritar(b) {
       const codigo = salaOk(b.sala) && validarCodigo(chave, b.sala, b.codigo)
       if (!codigo) return erro('Cartela inválida')
-      const s = salas.get(b.sala)
-      const est = s?.estado
+      const est = await lerEstado(b.sala)
       if (!est) return erro('Sala fora do ar', 404)
       const falta = faltam(cartela(b.sala, codigo, est.rodada), est.sorteadas, est.modo)
       if (falta > 0) return json({ bingo: false, falta })
-      const lista = (s.ganhadores[est.rodada] ??= [])
+      const k = `gan:${b.sala}:${est.rodada}`
+      const lista = (await loja.ler(k)) ?? []
       if (!lista.some((g) => g.codigo === codigo && g.modo === est.modo)) {
-        lista.push({ codigo, nome: limpar(b.nome, 24), modo: est.modo, bolas: est.sorteadas.length })
+        await loja.gravar(k, [...lista, { codigo, nome: limpar(b.nome, 24), modo: est.modo, bolas: est.sorteadas.length }])
       }
       return json({ bingo: true })
     },
@@ -96,8 +100,9 @@ export function criarApi({ chave, endereco }) {
       if (!salaOk(sala)) return erro('Sala inválida')
       switch (q.get('ver')) {
         case 'estado': {
-          const est = salas.get(sala)?.estado
-          return est ? json(est) : erro('Sala não encontrada', 404)
+          const est = await lerEstado(sala)
+          // 1 s de cache na borda da Vercel: muitos celulares viram uma chamada por segundo.
+          return est ? json(est, 200, 'public, max-age=0, s-maxage=1') : erro('Sala não encontrada', 404)
         }
         case 'cartela': {
           const codigo = validarCodigo(chave, sala, q.get('codigo'))

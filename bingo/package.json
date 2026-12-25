@@ -10,6 +10,7 @@
     "start": "node servidor.js"
   },
   "dependencies": {
+    "@vercel/functions": "^4.0.8",
     "qrcode": "^1.5.4"
   }
 }

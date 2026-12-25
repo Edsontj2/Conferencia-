@@ -122,7 +122,11 @@ $('nova').onclick = () => {
   Object.assign(j, { rodada: j.rodada + 1, sorteadas: [], ganhadores: [], aberta: true, modo: 'linha' }); mudar()
 }
 $('ampliar').onclick = () => $('qrGrande').showModal()
+// No celular abre o menu de compartilhar (WhatsApp etc.); no computador copia.
+const compartilha = !!navigator.share && matchMedia('(pointer: coarse)').matches
+if (compartilha) $('copiar').textContent = 'Compartilhar link'
 $('copiar').onclick = async () => {
+  if (compartilha) return navigator.share({ title: j.titulo, text: 'Pegue sua cartela de bingo:', url: $('link').href }).catch(() => {})
   try { await navigator.clipboard.writeText($('link').href); $('copiar').textContent = 'Link copiado' } catch { $('copiar').textContent = 'Copie o link acima' }
   setTimeout(() => { $('copiar').textContent = 'Copiar link' }, 2000)
 }

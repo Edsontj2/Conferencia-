@@ -27,7 +27,9 @@ function endereco() {
   const ip = ips.find((i) => i.startsWith('192.168.')) ?? ips.find((i) => i.startsWith('10.')) ?? ips[0] ?? 'localhost'
   return `http://${ip}:${PORTA}`
 }
-const api = criarApi({ chave, endereco })
+const memoria = new Map()
+const loja = { ler: (k) => memoria.get(k), gravar: (k, v) => { memoria.set(k, v) } }
+const api = criarApi({ chave, endereco, loja })
 
 createServer(async (req, res) => {
   try {

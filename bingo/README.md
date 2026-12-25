@@ -13,4 +13,10 @@ Bingo de 75 bolas para rodar no seu computador, com cartelas distribuídas por Q
   Se o QR mostrar o endereço errado, inicie com `BINGO_ENDERECO=http://SEU_IP:3000`
   (variável de ambiente) definido. Para trocar a porta, use `PORT`.
 
+## Servidor de teste na Vercel
+
+Projeto separado do EscalaBus, com Root Directory `bingo` e sem deploy automático. Precisa da
+variável `BINGO_CHAVE` (texto aleatório que assina as cartelas; trocar invalida as já distribuídas).
+O estado fica no Runtime Cache, sem banco de dados.
+
 Testes: `npm test`.
