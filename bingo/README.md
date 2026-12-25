@@ -20,3 +20,8 @@ variável `BINGO_CHAVE` (texto aleatório que assina as cartelas; trocar invalid
 O estado fica no Runtime Cache, sem banco de dados.
 
 Testes: `npm test`.
+
+## Versão só para celular
+
+`celular/` é uma página sem servidor, publicada como artefato no Claude: cada aparelho gera a própria
+cartela, o organizador (`#organizador`) sorteia e confere o ganhador pelo código de 6 letras.
